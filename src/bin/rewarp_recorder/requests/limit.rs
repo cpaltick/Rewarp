@@ -10,6 +10,12 @@ use super::*;
 
 /// Small in tests, which have real files.
 const GB: u64 = 1 << if cfg!(test) { 10 } else { 30 };
+/// The window knows the sizes only this well: details are written into the files
+/// after they were measured.
+const ROUGHLY: u64 = GB / 100;
+/// The window may still have to say that a clip stays, as it waits while the
+/// recorder does something long for it.
+const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 1000 });
 const OVER_NOW: &str = "Over the storage limit, so old clips are no longer deleted";
 const NOT_ON: &str = "Over the storage limit, so old clips are not deleted";
 
@@ -27,6 +33,8 @@ pub(in super::super) struct Room {
     /// The clips that were saved last, and what they were made of. They stay,
     /// unless the user agrees to it later.
     newest: Vec<i64>,
+    /// Clips that are being edited right now. They stay too.
+    in_use: Vec<i64>,
 }
 
 impl Room {
@@ -47,14 +55,18 @@ impl Room {
         self.waits = self.coming_in > 0;
         self.waits
     }
+
+    fn staying(&self) -> Vec<i64> {
+        [self.newest.as_slice(), &self.in_use].concat()
+    }
 }
 
 /// Clips from elsewhere come in for as long as this lives. The limit waits: until
 /// then nobody knows how many there are.
-pub(super) struct ComingIn<'a>(&'a Core);
+pub(in super::super) struct ComingIn<'a>(&'a Core);
 
 impl<'a> ComingIn<'a> {
-    pub(super) fn begin(core: &'a Core) -> Self {
+    pub(in super::super) fn begin(core: &'a Core) -> Self {
         hold(core).room.coming_in += 1;
         Self(core)
     }
@@ -69,6 +81,25 @@ impl Drop for ComingIn<'_> {
         };
         if goes_on {
             keep_limit_soon(self.0);
+        }
+    }
+}
+
+/// This clip is being edited for as long as this lives.
+pub(super) struct InUse<'a>(&'a Core, i64);
+
+impl<'a> InUse<'a> {
+    pub(super) fn begin(core: &'a Core, clip: i64) -> Self {
+        hold(core).room.in_use.push(clip);
+        Self(core, clip)
+    }
+}
+
+impl Drop for InUse<'_> {
+    fn drop(&mut self) {
+        let in_use = &mut hold(self.0).room.in_use;
+        if let Some(at) = in_use.iter().position(|clip| *clip == self.1) {
+            in_use.swap_remove(at);
         }
     }
 }
@@ -136,17 +167,17 @@ pub(super) fn set(core: &Core, gb: u32, delete_oldest: bool, agreed: HashSet<i64
 }
 
 fn set_for(core: &Core, folder: &str, gb: u32, delete_oldest: bool, agreed: HashSet<i64>) -> Answer {
-    let (newest, own) = {
+    let (staying, own) = {
         let mut c = hold(core);
         c.room.newest.retain(|id| !agreed.contains(id));
-        (c.room.newest.clone(), c.room.own)
+        (c.room.staying(), c.room.own)
     };
     let deletes = delete_oldest && gb > 0;
     let mut refused = false;
     if deletes {
-        let excess = Excess::look(core, Path::new(folder), u64::from(gb) * GB, &newest, &agreed)?;
+        let excess = Excess::look(core, Path::new(folder), u64::from(gb) * GB, &staying, &agreed)?;
         // Others would have to go as well, like those that just came in.
-        refused = excess.rest().min(size(&excess.others)) > own;
+        refused = excess.rest().min(size(&excess.others)) > own.saturating_add(ROUGHLY);
     }
     {
         let mut c = hold(core);
@@ -171,6 +202,7 @@ fn set_for(core: &Core, folder: &str, gb: u32, delete_oldest: bool, agreed: Hash
 
 fn keep_limit_soon(core: &Core) {
     in_background(core, "storage limit", |e| format!("Old clips could not be deleted: {e}"), |core| {
+        std::thread::sleep(PAUSE);
         keep_limit(core);
         Ok(())
     });
@@ -232,12 +264,12 @@ fn size(clips: &[Deletable]) -> u64 {
 }
 
 fn delete_oldest(core: &Core) -> Result<usize, String> {
-    let (library, own, agreed, newest) = {
+    let (library, own, agreed, staying) = {
         let mut c = hold(core);
         if c.room.has_to_wait() {
             return Ok(0);
         }
-        (c.config.library.clone(), c.room.own, c.room.agreed.clone(), c.room.newest.clone())
+        (c.config.library.clone(), c.room.own, c.room.agreed.clone(), c.room.staying())
     };
     let limit = u64::from(library.limit_gb) * GB;
     let still_so = |c: &DaemonCore| {
@@ -247,13 +279,15 @@ fn delete_oldest(core: &Core) -> Result<usize, String> {
     let mut deleted = 0;
     if library.delete_oldest && limit > 0 {
         let root = Path::new(&library.folder);
-        let excess = Excess::look(core, root, limit, &newest, &agreed)?;
+        let excess = Excess::look(core, root, limit, &staying, &agreed)?;
         let (rest, all) = (excess.rest(), size(&excess.others));
         // Nor does every clip go when even that is not enough, as with many
         // favorites: each new clip would cost the one before.
         let too_much = rest > all && all > 0 || rest.min(all) > unasked(limit, own);
-        // No other goes in place of one that could not be deleted.
-        for (clips, mut over, asked) in [(excess.agreed, excess.bytes, true), (excess.others, rest, false)] {
+        // No other goes in place of one that could not be deleted, or that the
+        // user keeps after all.
+        let for_own = if own > 0 { rest } else { 0 };
+        for (clips, mut over, asked) in [(excess.agreed, excess.bytes, true), (excess.others, for_own, false)] {
             if too_much && !asked {
                 let mut c = hold(core);
                 if still_so(&c) {
@@ -271,8 +305,8 @@ fn delete_oldest(core: &Core) -> Result<usize, String> {
                     if !still_so(&c) || c.room.has_to_wait() || asked && c.shutting_down {
                         return Ok(deleted);
                     }
-                    // An edit was made of it since.
-                    if c.room.newest.contains(&clip.id) {
+                    // It was edited since, or an edit was made of it.
+                    if c.room.staying().contains(&clip.id) || asked && !c.room.agreed.contains(&clip.id) {
                         continue;
                     }
                 }
@@ -356,6 +390,27 @@ mod tests {
     fn limit(core: &TestCore) -> (u32, bool) {
         let library = &core.hold().config.library;
         (library.limit_gb, library.delete_oldest)
+    }
+
+    /// The first two seconds of a clip.
+    fn trim(id: i64, overwrite: bool) -> Request {
+        Request::SaveEdit(rewarp::ipc::TrimEdit {
+            id,
+            start_secs: 0.0,
+            end_secs: 2.0,
+            overwrite,
+            muted_audio_tracks: Vec::new(),
+            cut_ranges: Vec::new(),
+            audio_mute_ranges: Vec::new(),
+            track_volumes: Vec::new(),
+        })
+    }
+
+    /// Opens a file so that others may do this with it. A virus scanner may still
+    /// be looking at it.
+    fn held(file: &Path, others: u32) -> std::fs::File {
+        let open = || std::fs::File::options().read(true).share_mode(others).open(file);
+        rewarp::library::rights::when_free(open).unwrap()
     }
 
     /// The window sets a limit, after the user was told that these go.
@@ -450,17 +505,7 @@ mod tests {
             assert!(Path::new(&clip.file).exists() && core.hold().config.library.delete_oldest);
             left(&core).into_iter().filter(|gb| *gb >= 10).collect::<Vec<_>>()
         };
-        let trim = rewarp::ipc::TrimEdit {
-            id: clip.id,
-            start_secs: 0.0,
-            end_secs: 2.0,
-            overwrite: false,
-            muted_audio_tracks: Vec::new(),
-            cut_ranges: Vec::new(),
-            audio_mute_ranges: Vec::new(),
-            track_volumes: Vec::new(),
-        };
-        assert_eq!(done(Request::SaveEdit(trim.clone())), [11, 12]);
+        assert_eq!(done(trim(clip.id, false)), [11, 12]);
 
         add(&core, &root, 10);
         let made = root.join("edit.mp4");
@@ -471,7 +516,7 @@ mod tests {
 
         // One that is trimmed itself does not have to go any more.
         core.hold().room.agreed = HashSet::from([clip.id, others[1]]);
-        assert!(ask(&core, Request::SaveEdit(rewarp::ipc::TrimEdit { overwrite: true, ..trim })).ok);
+        assert!(ask(&core, trim(clip.id, true)).ok);
         assert_eq!(core.hold().room.agreed, HashSet::from([others[1]]));
     }
 
@@ -620,50 +665,96 @@ mod tests {
         // It is open in another program.
         let core = recorder();
         add(&core, &core.clips_folder(), 20);
-        let open = std::fs::File::options().read(true).share_mode(0).open(core.clips_folder().join("30 0.mp4")).unwrap();
+        let open = held(&core.clips_folder().join("30 0.mp4"), 0);
         assert!(set(&core, 20, true, &[1]).ok);
         assert_eq!((left(&core), limit(&core)), (vec![30, 20], (20, true)));
         drop(open);
 
-        // Taken out of the Trash since, while others were coming in.
-        for many in [false, true] {
+        // Taken out of the Trash since, while others were coming in. What is too
+        // much then does not cost another one, also when it is little.
+        for (many, gb, stays_on) in [(false, 30, false), (true, 30, false), (false, 52, true)] {
             let core = recorder();
             let thrown = add(&core, &core.clips_folder(), 25);
             core.hold().library.soft_delete_clip(thrown, 1).unwrap();
             let shared = core.arc();
             let coming = ComingIn::begin(&shared);
-            assert!(set(&core, 30, true, &[thrown]).ok);
+            assert!(set(&core, gb, true, &[thrown]).ok);
             let (id, ids, change) = (thrown, vec![thrown], ClipChange::OutOfTrash);
             assert!(ask(&core, if many { Request::Clips { ids, change } } else { Request::Clip { id, change } }).ok);
             drop(coming);
             core.wait_for_saves();
-            assert_eq!((left(&core), limit(&core)), (vec![30, 25], (30, false)));
+            assert_eq!((left(&core), limit(&core)), (vec![30, 25], (gb, stays_on)));
         }
     }
 
     #[test]
-    fn a_clip_that_is_edited_meanwhile_stays() {
-        let core = recorder();
-        let agreed = [vec![1], (0..29).map(|_| add(&core, &core.clips_folder(), 1)).collect()].concat();
-        add(&core, &core.clips_folder(), 1);
-        let edited = agreed[29];
-        assert!(ask(&core, Request::Limit { gb: 1, delete_oldest: true, agreed }).ok);
-        let in_time = loop {
-            let mut c = core.hold();
-            match c.library.list_active_clips().unwrap().len() {
-                31 => {}
-                // It may be the next one already.
-                0..4 => break false,
-                _ => {
-                    c.room.newest = vec![edited];
-                    break true;
-                }
-            }
-            drop(c);
-            std::thread::yield_now();
-        };
+    fn sizes_are_only_known_roughly() {
+        for (more, accepted) in [(ROUGHLY, true), (ROUGHLY + 1, false)] {
+            let core = recorder();
+            add(&core, &core.clips_folder(), 5);
+            let file = core.clips_folder().join("5 0.mp4");
+            std::fs::write(&file, vec![0; (5 * GB + more) as usize]).unwrap();
+            // For the window all is well when this one goes.
+            assert_eq!(set(&core, 5, true, &[1]).ok, accepted);
+            assert_eq!((left(&core), limit(&core)), (if accepted { vec![5] } else { vec![30, 5] }, (5, accepted)));
+        }
+    }
+
+    #[test]
+    fn a_clip_stays_while_it_is_trimmed() {
+        const READ: u32 = 1;
+        let _turn = one_at_a_time();
+        let core = TestCore::new();
+        core.hold().config.video.container = rewarp::config::ContainerFormat::Mkv;
+        core.hold().track_game(&game(1, "Quake"));
+        core.fill_buffer(4);
+        trigger_save_clip(&core.arc()).unwrap();
         core.wait_for_saves();
-        assert_eq!(left(&core).len(), if in_time { 2 } else { 1 });
+        let clip = core.hold().library.list_active_clips().unwrap().remove(0);
+        // The old file cannot be deleted yet, so the trim waits.
+        let open = held(Path::new(&clip.file), READ);
+        let shared = core.arc();
+        let trimming = std::thread::spawn(move || handle_ipc_request(trim(clip.id, true), &shared));
+        while !Path::new(&clip.file).with_extension("mp4").exists() {
+            assert!(!trimming.is_finished());
+            std::thread::yield_now();
+        }
+        assert_eq!(core.hold().room.staying(), [clip.id, clip.id]);
+        drop(open);
+        assert!(trimming.join().unwrap().ok);
+        assert_eq!(core.hold().room.staying(), [clip.id], "as the last one that was saved");
+    }
+
+    #[test]
+    fn a_clip_that_is_edited_meanwhile_stays() {
+        let ways: [fn(&mut Room, i64); 3] = [
+            |room, edited| room.newest = vec![edited],
+            |room, edited| room.in_use = vec![edited],
+            |room, edited| room.keep(edited),
+        ];
+        for edit in ways {
+            let core = recorder();
+            let agreed = [vec![1], (0..15).map(|_| add(&core, &core.clips_folder(), 1)).collect()].concat();
+            add(&core, &core.clips_folder(), 1);
+            let edited = agreed[15];
+            assert!(ask(&core, Request::Limit { gb: 1, delete_oldest: true, agreed }).ok);
+            let in_time = loop {
+                let mut c = core.hold();
+                match c.library.list_active_clips().unwrap().len() {
+                    17 => {}
+                    // It may be the next one already.
+                    0..4 => break false,
+                    _ => {
+                        edit(&mut c.room, edited);
+                        break true;
+                    }
+                }
+                drop(c);
+                std::thread::yield_now();
+            };
+            core.wait_for_saves();
+            assert_eq!(left(&core).len(), if in_time { 2 } else { 1 });
+        }
     }
 
     #[test]

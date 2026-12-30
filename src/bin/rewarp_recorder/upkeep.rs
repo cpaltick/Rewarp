@@ -38,8 +38,12 @@ impl Every {
 
 pub(super) fn run_upkeep(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicBool) {
     rewarp::win_ffi::lower_thread_priority();
-    sync_library(core);
-    restore_lost_library(core);
+    {
+        // Only the backup knows which clips are favorites.
+        let _coming = ComingIn::begin(core);
+        sync_library(core);
+        restore_lost_library(core);
+    }
     let mut backups = Backups::default();
     let mut look_for_changes = Every::new(Duration::from_secs(15));
     let mut seen_missing = std::collections::HashSet::new();

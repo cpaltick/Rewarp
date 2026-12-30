@@ -20,7 +20,7 @@ use super::core::{hold, with_library};
 use super::games::PREFERRED_GAME_CHANGED;
 
 pub(super) use clips::sync_library;
-pub(super) use limit::{make_room, Room};
+pub(super) use limit::{make_room, ComingIn, Room};
 
 pub(super) type Answer = Result<Reply, String>;
 

@@ -12,6 +12,7 @@ fn source_of(core: &Core, id: i64) -> Result<(Option<ClipRecord>, PathBuf), Stri
 }
 
 pub(super) fn trim(core: &Core, edit: &TrimEdit) -> Answer {
+    let _in_use = limit::InUse::begin(core, edit.id);
     let (source, root) = source_of(core, edit.id)?;
     let source = source.ok_or("Source clip not found")?;
     let from = PathBuf::from(&source.file);
