@@ -1,5 +1,6 @@
 //! Storage and General.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use egui::{Ui, Vec2};
@@ -106,11 +107,17 @@ pub(super) fn clips_folder_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64)
 
 /// A storage limit that was just chosen. It counts as soon as nothing has to be
 /// asked about it.
-#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NewLimit {
     gb: u32,
     delete_oldest: bool,
-    asked: bool,
+    asked: Option<Question>,
+}
+
+/// What the user is asked, and the clips it is about. That does not change under
+/// the pointer when clips come in.
+struct Question {
+    about: String,
+    clips: HashSet<i64>,
 }
 
 impl NewLimit {
@@ -120,7 +127,10 @@ impl NewLimit {
         if !self.delete_oldest || self.gb == 0 {
             return Vec::new();
         }
-        let oldest_first = library.trash.iter().rev().chain(library.clips.iter().rev());
+        // One that just came out of the Trash is not in its place yet.
+        let mut clips: Vec<_> = library.clips.iter().collect();
+        clips.sort_by_key(|clip| (clip.made_at, clip.id));
+        let oldest_first = library.trash.iter().rev().chain(clips);
         let mut over = library.used_bytes.saturating_sub(u64::from(self.gb) << 30);
         let goes = |clip: &&ClipRecord| {
             let bytes = if over > 0 && !clip.favorite { counted_bytes(folder, std::iter::once(*clip)) } else { 0 };
@@ -133,47 +143,55 @@ impl NewLimit {
 
 pub(super) fn limit_rows(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     let library = &state.snapshot.config.library;
-    let set = NewLimit { gb: library.limit_gb, delete_oldest: library.delete_oldest, asked: false };
-    let shown = state.pages.new_limit.unwrap_or(set);
-    let mut new = shown;
-    storage_limit_row(ui, state.used_storage_gb(), &mut new.gb);
+    let set = (library.limit_gb, library.delete_oldest);
+    let shown = state.pages.new_limit.as_ref().map_or(set, |new| (new.gb, new.delete_oldest));
+    let (mut gb, mut delete_oldest) = shown;
+    storage_limit_row(ui, state.used_storage_gb(), &mut gb);
     divider(ui);
     row(ui, "Delete oldest clips automatically", tr_ui("When the limit is reached. Favorites stay."), |ui| {
-        ui.add(Toggle::new(&mut new.delete_oldest, color::ACCENT_DEFAULT));
+        ui.add(Toggle::new(&mut delete_oldest, color::ACCENT_DEFAULT));
     });
-    if new != shown {
-        state.pages.new_limit = Some(new);
+    if (gb, delete_oldest) != shown {
+        state.pages.new_limit = Some(NewLimit { gb, delete_oldest, asked: None });
     }
     take_new_limit(ui, state, now);
 }
 
 /// Asks first when clips would be deleted at once.
 fn take_new_limit(ui: &Ui, state: &mut RewarpUiState, now: f64) {
-    let Some(mut new) = state.pages.new_limit else { return };
-    // The slider is still being dragged.
-    if !new.asked && ui.input(|i| i.pointer.any_down()) {
+    let Some(mut new) = state.pages.new_limit.take() else { return };
+    let answer = match &new.asked {
+        // The slider is still being dragged.
+        None if ui.input(|i| i.pointer.any_down()) => DialogOutcome::Open,
+        None => DialogOutcome::Confirmed,
+        Some(asked) => ConfirmDialog::new("storage_limit_ask", tr_ui("Delete your oldest clips now?"), &asked.about)
+            .confirm(tr_ui("Delete clips"))
+            .cancel(tr_ui("Cancel"))
+            .destructive()
+            .show(ui.ctx()),
+    };
+    if answer == DialogOutcome::Open {
+        state.pages.new_limit = Some(new);
+        return;
+    }
+    if answer != DialogOutcome::Confirmed {
         return;
     }
     let folder = Path::new(&state.link.counted_folder);
     let clips = new.deletes(&state.snapshot.library, folder);
     let agreed: Vec<i64> = clips.iter().map(|clip| clip.id).collect();
-    let answer = if clips.is_empty() {
-        DialogOutcome::Confirmed
-    } else {
-        new.asked = true;
-        let gb = counted_bytes(folder, clips.into_iter()) as f64 / f64::from(1 << 30);
-        let used = state.used_storage_gb();
-        let about = format!("Your clips take {used:.1} GB and the limit is {} GB. The oldest {gb:.1} GB are deleted now. Favorites stay.", new.gb);
-        ConfirmDialog::new("storage_limit_ask", tr_ui("Delete your oldest clips now?"), &about)
-            .confirm(tr_ui("Delete clips"))
-            .cancel(tr_ui("Cancel"))
-            .destructive()
-            .show(ui.ctx())
-    };
-    state.pages.new_limit = (answer == DialogOutcome::Open).then_some(new);
-    if answer == DialogOutcome::Confirmed {
+    let told = new.asked.take().map(|asked| asked.clips).unwrap_or_default();
+    if agreed.iter().all(|id| told.contains(id)) {
         state.dispatch_ipc(Request::Limit { gb: new.gb, delete_oldest: new.delete_oldest, agreed }, now);
+        return;
     }
+    // The user knows nothing of some of them.
+    let gb = counted_bytes(folder, clips.into_iter()) as f64 / f64::from(1 << 30);
+    let used = state.used_storage_gb();
+    let about = format!("Your clips take {used:.1} GB and the limit is {} GB. The oldest {gb:.1} GB are deleted now. Favorites stay.", new.gb);
+    new.asked = Some(Question { about, clips: agreed.into_iter().collect() });
+    state.pages.new_limit = Some(new);
+    ui.ctx().request_repaint();
 }
 
 fn storage_limit_row(ui: &mut Ui, used: f32, limit: &mut u32) {

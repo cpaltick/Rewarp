@@ -101,6 +101,43 @@ fn clips_in_the_trash_go_first_and_favorites_stay() {
 }
 
 #[test]
+fn one_that_came_back_from_the_trash_is_not_the_oldest() {
+    let (ctx, mut state) = storage(200, false);
+    let library = &mut state.snapshot.library;
+    let thrown = library.clips.remove(0);
+    let (id, oldest) = (thrown.id, library.clips.last().unwrap().id);
+    library.trash = vec![thrown];
+    // The recorder has not answered yet.
+    state.change_clips(vec![id], rewarp::ipc::ClipChange::OutOfTrash, 0.0);
+    switch(&ctx, &mut state, "200 GB");
+    click(&ctx, &mut state, "Delete clips");
+    assert_eq!(told(&state), [(200, true, vec![oldest])]);
+}
+
+#[test]
+fn a_question_stays_the_same_until_it_is_answered() {
+    let (ctx, mut state) = storage(200, false);
+    let about = |used: u32, gb: u32| {
+        format!("Your clips take {used}.0 GB and the limit is 200 GB. The oldest {gb}.0 GB are deleted now. Favorites stay.")
+    };
+    switch(&ctx, &mut state, "200 GB");
+    assert!(place(&ctx, &mut state, &about(202, 5)).is_some());
+    // An import has ended.
+    let library = &mut state.snapshot.library;
+    let new = ClipRecord { id: 99, bytes: 9 * GB, made_at: i64::MAX, ..library.clips[0].clone() };
+    library.clips.insert(0, new);
+    library.used_bytes += 9 * GB;
+    assert!(place(&ctx, &mut state, &about(202, 5)).is_some(), "not under the pointer");
+    click(&ctx, &mut state, "Delete clips");
+    assert!(told(&state).is_empty() && place(&ctx, &mut state, &about(211, 15)).is_some(), "it asks again");
+    // Now there are fewer.
+    let gone = state.snapshot.library.clips.remove(0);
+    state.snapshot.library.used_bytes -= gone.bytes;
+    click(&ctx, &mut state, "Delete clips");
+    assert_eq!(told(&state), [(200, true, oldest(&state, 1))]);
+}
+
+#[test]
 fn the_size_belongs_to_the_folder_it_was_counted_in() {
     let (ctx, mut state) = storage(200, false);
     // Not answered yet, so the size is still that of the folder before.
