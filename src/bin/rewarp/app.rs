@@ -392,7 +392,7 @@ impl eframe::App for App {
         let mut config = self.config_to_save();
         config.window = self.window_to_save(&config.window);
         // The recorder has a copy of its own, and would save that over ours.
-        if self.state.link.answered && rewarp::ipc::hand_over(&Request::Settings(config.clone())) {
+        if self.state.link.answered && rewarp::ipc::hand_over(&self.state.last_words(&config)) {
             return;
         }
         if let Err(error) = config.save_to_dir(&AppConfig::app_data_dir()) {

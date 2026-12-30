@@ -421,6 +421,19 @@ fn settings_wait_for_a_backup_and_keep_what_it_brings() {
 }
 
 #[test]
+fn a_window_that_closes_does_not_undo_a_backup() {
+    let (mut state, recorder) = test_state();
+    let mut config = AppConfig::default();
+    config.window.page = Some("Trash".into());
+    assert!(matches!(state.last_words(&config), Request::Settings(all) if all == config));
+    state.dispatch_ipc(Request::Restore { path: "b.json".into(), real_folders: true }, 0.0);
+    assert!(matches!(state.last_words(&config), Request::Window(window) if window == config.window));
+    recorder.answer(&recorder.next(), response(None));
+    state.poll_background_ipc(&egui::Context::default(), 1.0);
+    assert!(matches!(state.last_words(&config), Request::Settings(_)));
+}
+
+#[test]
 fn auto_close_only_on_a_higher_number() {
     let (mut state, _recorder) = state_with(false, || {});
     let mut see = |counter| {

@@ -339,6 +339,16 @@ impl RewarpUiState {
         }
     }
 
+    /// What the recorder is told at the very end. While it is restoring a backup
+    /// it has newer settings than the window.
+    pub fn last_words(&self, config: &AppConfig) -> Request {
+        if self.recorder.restoring.is_empty() {
+            Request::Settings(config.clone())
+        } else {
+            Request::Window(config.window.clone())
+        }
+    }
+
     pub fn push_config_update(&mut self, now_secs: f64) {
         let config = self.snapshot.config.clone();
         self.dispatch_ipc(Request::Settings(config), now_secs);
