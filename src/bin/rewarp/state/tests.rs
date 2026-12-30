@@ -796,6 +796,7 @@ fn an_install_waits_for_the_editor() {
     let open = clip(1, 1, 8.0);
     state.snapshot.library.clips = vec![open.clone()];
     state.reset_viewer_for(&open, 0.0);
+    state.viewer.muted_tracks = vec![0];
     assert!(state.update_waits_for().is_none(), "it was only looked at");
     state.viewer.trim.from = 3.0;
     assert!(!state.start_ready_update() && state.update_waits_for().is_some());

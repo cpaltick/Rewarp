@@ -17,7 +17,7 @@ fn esc_closes_the_innermost_thing_only() {
     v.key(Key::Escape);
     assert!(!v.state.viewer.fullscreen);
     assert_eq!(v.open_id(), Some(2));
-    // Unsaved edits: asks, Esc takes the question back.
+    // An unsaved trim: asks, Esc takes the question back.
     v.key(Key::Escape);
     assert_eq!(v.state.viewer.ask_discard, Some(Leaving::Clip));
     v.key(Key::Escape);
@@ -59,7 +59,7 @@ fn enter_saves_the_new_title_once() {
 }
 
 #[test]
-fn arrow_keys_go_on_and_ask_with_edits() {
+fn arrow_keys_go_on_and_ask_with_a_trim() {
     let mut v = Viewer::new();
     v.key(Key::ArrowRight);
     assert_eq!(v.open_id(), Some(3));
@@ -69,6 +69,28 @@ fn arrow_keys_go_on_and_ask_with_edits() {
     v.key(Key::ArrowLeft);
     assert_eq!(v.open_id(), Some(3));
     assert_eq!(v.state.viewer.ask_discard, Some(Leaving::ForClip(2)));
+}
+
+#[test]
+fn sounds_switched_off_are_not_asked_about() {
+    let quiet = || {
+        let mut v = Viewer::new();
+        v.state.viewer.muted_tracks = vec![0];
+        (0..4).for_each(|_| v.frame(vec![]));
+        assert!(v.find("Save as new clip").is_some(), "it can still be saved without them");
+        v
+    };
+    let mut v = quiet();
+    v.key(Key::Escape);
+    assert_eq!((v.open_id(), v.state.viewer.ask_discard), (None, None));
+    let mut v = quiet();
+    v.key(Key::ArrowRight);
+    assert_eq!((v.open_id(), v.state.viewer.ask_discard), (Some(3), None));
+    assert!(v.state.viewer.muted_tracks.is_empty(), "the next clip has all of its sounds");
+    let mut v = quiet();
+    v.trim();
+    v.key(Key::Escape);
+    assert_eq!((v.open_id(), v.state.viewer.ask_discard), (Some(2), Some(Leaving::Clip)));
 }
 
 #[test]

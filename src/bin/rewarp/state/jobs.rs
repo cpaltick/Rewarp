@@ -184,7 +184,7 @@ impl RewarpUiState {
         if self.uploads.asked_for() > 0 {
             return Some("Waits until your upload is finished.");
         }
-        if crate::ui::has_unsaved_edits(self) {
+        if crate::ui::has_unsaved_trim(self) {
             return Some("Waits until the open clip is saved or closed.");
         }
         let changed = self.photo.as_ref().is_some_and(|photo| photo.is_changed());
