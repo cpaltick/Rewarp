@@ -235,6 +235,12 @@ fn real_cards() -> Vec<Card> {
         .collect()
 }
 
+/// Whether Windows has a driver for a graphics card. Without one it draws
+/// everything with the processor.
+pub fn has_graphics_card() -> bool {
+    !real_cards().is_empty()
+}
+
 /// `None` for anything that is not real hardware.
 fn describe_card(adapter: IDXGIAdapter1) -> Option<Card> {
     // SAFETY: `adapter` is a live object we own.
