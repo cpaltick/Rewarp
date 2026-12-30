@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use egui::{Ui, Vec2};
-use rewarp::ipc::Request;
-use rewarp::library::{counted_bytes, Layout as Order};
+use rewarp::ipc::{LibraryState, Request};
+use rewarp::library::{counted_bytes, ClipRecord, Layout as Order};
 use rewarp::ui_kit::theme::{color, space};
 use rewarp::ui_kit::{Button, ButtonKind, ConfirmDialog, DialogOutcome, Toggle};
 
@@ -114,21 +114,20 @@ pub struct NewLimit {
 }
 
 impl NewLimit {
-    /// Bytes of clips that would be deleted at once: whole clips, in the order
-    /// of the recorder, until the others in the folder fit.
-    fn deletes(&self, library: &rewarp::ipc::LibraryState, folder: &str) -> u64 {
+    /// The clips that would be deleted at once: in the order of the recorder,
+    /// until the others in the folder fit.
+    fn deletes<'a>(&self, library: &'a LibraryState, folder: &Path) -> Vec<&'a ClipRecord> {
         if !self.delete_oldest || self.gb == 0 {
-            return 0;
+            return Vec::new();
         }
         let oldest_first = library.trash.iter().rev().chain(library.clips.iter().rev());
-        let mut left = library.used_bytes;
-        for clip in oldest_first.filter(|clip| !clip.favorite) {
-            if left <= u64::from(self.gb) << 30 {
-                break;
-            }
-            left = left.saturating_sub(counted_bytes(Path::new(folder), std::iter::once(clip)));
-        }
-        library.used_bytes - left
+        let mut over = library.used_bytes.saturating_sub(u64::from(self.gb) << 30);
+        let goes = |clip: &&ClipRecord| {
+            let bytes = if over > 0 && !clip.favorite { counted_bytes(folder, std::iter::once(*clip)) } else { 0 };
+            over = over.saturating_sub(bytes);
+            bytes > 0
+        };
+        oldest_first.filter(goes).collect()
     }
 }
 
@@ -155,12 +154,14 @@ fn take_new_limit(ui: &Ui, state: &mut RewarpUiState, now: f64) {
     if !new.asked && ui.input(|i| i.pointer.any_down()) {
         return;
     }
-    let deletes = new.deletes(&state.snapshot.library, &state.link.counted_folder);
-    let answer = if deletes == 0 {
+    let folder = Path::new(&state.link.counted_folder);
+    let clips = new.deletes(&state.snapshot.library, folder);
+    let agreed: Vec<i64> = clips.iter().map(|clip| clip.id).collect();
+    let answer = if clips.is_empty() {
         DialogOutcome::Confirmed
     } else {
         new.asked = true;
-        let gb = deletes as f64 / f64::from(1 << 30);
+        let gb = counted_bytes(folder, clips.into_iter()) as f64 / f64::from(1 << 30);
         let used = state.used_storage_gb();
         let about = format!("Your clips take {used:.1} GB and the limit is {} GB. The oldest {gb:.1} GB are deleted now. Favorites stay.", new.gb);
         ConfirmDialog::new("storage_limit_ask", tr_ui("Delete your oldest clips now?"), &about)
@@ -171,13 +172,8 @@ fn take_new_limit(ui: &Ui, state: &mut RewarpUiState, now: f64) {
     };
     state.pages.new_limit = (answer == DialogOutcome::Open).then_some(new);
     if answer == DialogOutcome::Confirmed {
-        set_limit(state, new.gb, new.delete_oldest, now);
+        state.dispatch_ipc(Request::Limit { gb: new.gb, delete_oldest: new.delete_oldest, agreed }, now);
     }
-}
-
-fn set_limit(state: &mut RewarpUiState, gb: u32, delete_oldest: bool, now: f64) {
-    let (folder, known) = (state.link.counted_folder.clone(), state.snapshot.library.used_bytes);
-    state.dispatch_ipc(Request::Limit { gb, delete_oldest, folder, known }, now);
 }
 
 fn storage_limit_row(ui: &mut Ui, used: f32, limit: &mut u32) {
@@ -400,7 +396,8 @@ pub(super) fn setup(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         commit(state, now);
         let library = &state.snapshot.config.library;
         let (gb, delete_oldest) = (library.limit_gb, library.delete_oldest);
-        set_limit(state, gb, delete_oldest, now);
+        // Nobody was told that clips go.
+        state.dispatch_ipc(Request::Limit { gb, delete_oldest, agreed: Vec::new() }, now);
     }
     state.pages.confirm_reset = ask == DialogOutcome::Open;
 }

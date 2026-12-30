@@ -62,6 +62,7 @@ pub(super) fn trim(core: &Core, edit: &TrimEdit) -> Answer {
             .update_clip_after_edit(edit.id, &meta, size)
             .map_err(|e| format!("Update clip metadata: {e}"))?;
         let _ = g.library.set_bookmarks(edit.id, &marks);
+        g.room.keep(edit.id);
         g.clips_dirty = true;
         let message = format!("Saved edits to {}", source.title);
         g.push_event(message.clone());

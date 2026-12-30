@@ -152,6 +152,7 @@ fn answer(request: Request, core: &Core) -> Answer {
         Request::Clip { id, change: ClipChange::OutOfTrash } => {
             let mut c = hold(core);
             c.library.undo_delete_clip(id)?;
+            c.room.keep(id);
             c.forget_undo(|deleted| deleted == id);
             // Files in the Trash are left alone, so it may not be up to date.
             c.tag_later(id);
@@ -182,7 +183,7 @@ fn answer(request: Request, core: &Core) -> Answer {
             edits::add_edited(core, Path::new(&path), source_id, title.trim(), used)
         }
 
-        Request::Limit { gb, delete_oldest, folder, known } => limit::set(core, gb, delete_oldest, &folder, known),
+        Request::Limit { gb, delete_oldest, agreed } => limit::set(core, gb, delete_oldest, agreed.into_iter().collect()),
         Request::MoveLibrary { to: path } => clips::set_folder(core, path),
         Request::Import { folders, move_files } => {
             clips::import(core, folders, move_files)

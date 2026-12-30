@@ -4,7 +4,7 @@ use super::*;
 
 /// A clip that may be deleted to make room.
 pub struct Deletable {
-    id: i64,
+    pub id: i64,
     file: PathBuf,
     in_trash: bool,
     /// The size of its file.

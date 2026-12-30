@@ -741,7 +741,7 @@ mod tests {
     fn what_waits_behind_something_long_is_handed_over_once() {
         let (requests, waiting) = channel();
         let queue = Arc::new(Queue(Mutex::new(waiting)));
-        let limit = Request::Limit { gb: 20, delete_oldest: true, folder: String::new(), known: 0 };
+        let limit = Request::Limit { gb: 20, delete_oldest: true, agreed: vec![1] };
         for request in [Request::BackUp, limit, Request::State, Request::Microphone(true)] {
             requests.send(outgoing(request)).unwrap();
         }

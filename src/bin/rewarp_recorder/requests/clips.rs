@@ -76,6 +76,7 @@ pub(super) fn change_many(core: &Core, ids: &[i64], change: &ClipChange) -> Answ
         _ => {
             if matches!(change, ClipChange::OutOfTrash) {
                 c.forget_undo(|deleted| ids.contains(&deleted));
+                ids.iter().for_each(|&id| c.room.keep(id));
             }
             for &id in ids {
                 c.tag_later(id);

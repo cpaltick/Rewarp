@@ -53,16 +53,19 @@ fn switch(ctx: &egui::Context, state: &mut RewarpUiState, limit: &str) {
     press(ctx, state, Pos2::new(value.x, name.y));
 }
 
-/// What the recorder is told: the limit, and whether the oldest go.
-fn told(state: &RewarpUiState) -> Vec<(u32, bool)> {
+/// What the recorder is told: the limit, whether the oldest go, and which ones go
+/// at once.
+fn told(state: &RewarpUiState) -> Vec<(u32, bool, Vec<i64>)> {
     let limits = state.sent().into_iter().filter_map(|r| match r {
-        Request::Limit { gb, delete_oldest, folder, known } => {
-            assert_eq!((folder.as_str(), known), (state.link.counted_folder.as_str(), USED));
-            Some((gb, delete_oldest))
-        }
+        Request::Limit { gb, delete_oldest, agreed } => Some((gb, delete_oldest, agreed)),
         _ => None,
     });
     limits.collect()
+}
+
+/// So many of the clips, the oldest first.
+fn oldest(state: &RewarpUiState, count: usize) -> Vec<i64> {
+    state.snapshot.library.clips.iter().rev().take(count).map(|clip| clip.id).collect()
 }
 
 #[test]
@@ -77,28 +80,42 @@ fn switching_it_on_asks_when_clips_would_go() {
 
     switch(&ctx, &mut state, "50 GB");
     click(&ctx, &mut state, "Delete clips");
-    assert_eq!(told(&state), [(50, true)]);
+    assert_eq!(told(&state), [(50, true, oldest(&state, 31))]);
     assert!(place(&ctx, &mut state, ASKS).is_none());
     switch(&ctx, &mut state, "50 GB");
-    assert_eq!(told(&state), [(50, false)], "off again needs no question");
+    assert_eq!(told(&state), [(50, false, vec![])], "off again needs no question");
+}
+
+#[test]
+fn clips_in_the_trash_go_first_and_favorites_stay() {
+    let (ctx, mut state) = storage(200, false);
+    let library = &mut state.snapshot.library;
+    let thrown = library.clips.remove(5);
+    library.clips.last_mut().unwrap().favorite = true;
+    let ids = vec![thrown.id, library.clips[library.clips.len() - 2].id];
+    library.trash = vec![thrown];
+    library.used_bytes += 7 * GB;
+    switch(&ctx, &mut state, "200 GB");
+    click(&ctx, &mut state, "Delete clips");
+    assert_eq!(told(&state), [(200, true, ids)]);
 }
 
 #[test]
 fn the_size_belongs_to_the_folder_it_was_counted_in() {
-    let (ctx, mut state) = storage(300, false);
-    let before = state.snapshot.config.library.folder.clone();
+    let (ctx, mut state) = storage(200, false);
     // Not answered yet, so the size is still that of the folder before.
     state.dispatch_ipc(Request::MoveLibrary { to: "D:/another".into() }, 0.0);
     state.sent();
-    switch(&ctx, &mut state, "300 GB");
-    assert_eq!((told(&state).len(), state.link.counted_folder.as_str()), (1, before.as_str()));
+    switch(&ctx, &mut state, "200 GB");
+    click(&ctx, &mut state, "Delete clips");
+    assert_eq!(told(&state), [(200, true, oldest(&state, 1))]);
 }
 
 #[test]
 fn nothing_is_asked_when_nothing_goes() {
     let (ctx, mut state) = storage(300, false);
     switch(&ctx, &mut state, "300 GB");
-    assert_eq!(told(&state), [(300, true)]);
+    assert_eq!(told(&state), [(300, true, vec![])]);
     let changes: [(fn(&mut ClipRecord), &str); 2] = [
         (|clip| clip.favorite = true, "favorites are never deleted"),
         (|clip| clip.file = "D:/before/a.mp4".into(), "these are in another folder"),
@@ -107,7 +124,7 @@ fn nothing_is_asked_when_nothing_goes() {
         let (ctx, mut state) = storage(50, false);
         state.snapshot.library.clips.iter_mut().for_each(change);
         switch(&ctx, &mut state, "50 GB");
-        assert_eq!(told(&state), [(50, true)], "{why}");
+        assert_eq!(told(&state), [(50, true, vec![])], "{why}");
     }
 }
 
@@ -131,7 +148,7 @@ fn a_lower_limit_asks_once_the_slider_is_let_go() {
             click(&ctx, &mut state, "Cancel");
             assert!(place(&ctx, &mut state, "300 GB").is_some() && told(&state).is_empty(), "as it was");
         } else {
-            assert_eq!(told(&state), [(10, false)]);
+            assert_eq!(told(&state), [(10, false, vec![])]);
         }
     }
 }
