@@ -1,0 +1,107 @@
+name: Publish with the Microsoft Store
+
+# A version comes out on GitHub when the Microsoft Store has it too. So the draft
+# of its release waits until then, and gets the package Microsoft signed. What
+# starts it all is that somebody submits the version to the Store by hand.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of a draft that was stopped, to try it again (e.g. v2.6.1)"
+        required: false
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency: store
+
+jobs:
+  look:
+    name: Look for it in the Store
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.look.outputs.tag }}
+    steps:
+      - name: Compare the drafts with the Store
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          waits=${TAG:-$(gh release list --json tagName,name,isDraft --jq '.[] | select(.isDraft and .name == "Rewarp " + .tagName) | .tagName')}
+          if [ -z "$waits" ]; then echo "No draft waits."; exit 0; fi
+          store=$(curl -sSf --retry 3 "https://displaycatalog.mp.microsoft.com/v7.0/products/9PHSC4N4824L?market=US&languages=en-us" |
+            jq -r '.. | .PackageFullName? // empty')
+          for tag in $waits; do
+            if grep -qF "reqon.Rewarp_${tag#v}.0_x64__" <<< "$store"; then
+              echo "The Store has $tag."
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "The Store does not have $tag yet."
+          done
+
+  publish:
+    name: Publish it
+    needs: look
+    if: needs.look.outputs.tag != ''
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.look.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The Store can name a version before its file is there, so it gets an hour.
+      - name: Get the package Microsoft signed
+        shell: powershell
+        run: |
+          gh run download --name "programs-$env:TAG" --dir dist/programs
+          if ($LASTEXITCODE) { exit 1 }
+          foreach ($minutes in 10, 10, 10, 15, 15, 0) {
+              try { ./tools/store-signed.ps1 $env:TAG.TrimStart('v') -Programs dist/programs; exit 0 }
+              catch { Write-Host "::warning::$_" }
+              Start-Sleep ($minutes * 60)
+          }
+          exit 1
+
+      # The other scans were days ago, and Microsoft may have changed its mind.
+      - name: Scan everything again and stop if Microsoft flags a file
+        shell: bash
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          gh release download "$TAG" --pattern Rewarp-Setup-x64.exe --dir dist
+          files=(dist/Rewarp-Setup-x64.exe dist/Rewarp-Store-x64.msix dist/programs/*.exe)
+          scan() { bash tools/virustotal.sh "${files[0]}" "$TAG" "${files[@]:1}"; }
+          scan || { sleep 600; scan; } || { sleep 600; scan; }
+          for file in "${files[@]}"; do
+            # Four questions a minute are allowed.
+            sleep 16
+            sum=$(sha256sum < "$file" | cut -c1-64)
+            found=$(curl -sSf --retry 3 -H "x-apikey: $VT_API_KEY" "https://www.virustotal.com/api/v3/files/$sum" |
+              jq -r '.data.attributes.last_analysis_results.Microsoft | select(.category == "malicious" or .category == "suspicious") | .result' | tr -d '\r')
+            if [ -n "$found" ]; then echo "::error::Microsoft flags $(basename "$file") as $found."; exit 1; fi
+            echo "Microsoft finds nothing in $(basename "$file")."
+          done
+
+      - name: Publish the draft
+        shell: bash
+        run: |
+          gh release upload "$TAG" dist/Rewarp-Store-x64.msix --clobber
+          gh release edit "$TAG" --title "Rewarp $TAG" --draft=false --latest
+
+      # With another name it is not tried again every hour.
+      - name: Stop until somebody has looked at it
+        if: failure()
+        shell: bash
+        run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
+            gh release edit "$TAG" --title "Rewarp $TAG, stopped"
+          fi

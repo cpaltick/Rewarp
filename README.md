@@ -63,12 +63,13 @@ You need Windows 11 and a graphics card from NVIDIA, AMD or Intel.
 
 ### Without the Store
 
-Download **[Rewarp-Setup-x64.exe](https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Setup-x64.exe)** and run it.
+Download one of these and open it:
 
-> [!NOTE]
-> This version is not signed, so Windows may show a warning: choose **More info**,
-> then **Run anyway**. Every [release](https://github.com/reqonn/Rewarp/releases/latest)
-> has a VirusTotal scan you can check.
+- **[Rewarp-Store-x64.msix](https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Store-x64.msix)**: the Store version, signed by Microsoft
+- **[Rewarp-Setup-x64.exe](https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Setup-x64.exe)**: not signed, so Windows may show a warning.
+  Choose **More info**, then **Run anyway**.
+
+Every [release](https://github.com/reqonn/Rewarp/releases/latest) has a VirusTotal scan you can check.
 
 ### Switch to the Store version
 

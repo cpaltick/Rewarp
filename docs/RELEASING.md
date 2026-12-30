@@ -16,11 +16,21 @@
    build again with the number of the earlier run: it takes the programs of that
    one, so the scanners still know them. A build that was never published can be
    replaced under the same version number, a published one cannot.
-6. Publish the draft on GitHub, but only once a scan is done and you have seen
-   its result. A run that failed has not scanned it. The published file is the
-   one that was scanned.
-7. Check that `releases/latest/download/Rewarp-Setup-x64.exe` can be
-   downloaded. The app looks there for updates, which needs a public repo.
+6. Go on only once a scan is done and you have seen its result. A run that
+   failed has not scanned it.
+7. Merge the branch with a merge commit. The tag of the release will be for the
+   commit it was built from.
+8. Upload the version to the [Microsoft Store](#microsoft-store).
+9. The rest happens by itself. The workflow "Publish with the Microsoft Store"
+   looks every hour whether the Store has the version. Then it adds the file
+   Microsoft signed, `Rewarp-Store-x64.msix`, and publishes the draft. So the
+   Store, GitHub and the update in the app come out together, all with the
+   programs that were scanned.
+
+If something is wrong, that workflow publishes nothing and puts "stopped" into
+the title of the draft. Look at its run, then start it by hand with the tag. To
+publish without waiting for the Store, publish the draft by hand, and start the
+workflow with the tag once the Store has the version: it adds the signed file.
 
 ## False positives
 
@@ -33,9 +43,9 @@ of the other scanners: https://docs.virustotal.com/docs/false-positive-contacts
 
 ## Microsoft Store
 
-The [Store version](https://apps.microsoft.com/detail/9PHSC4N4824L) is the main download, so it
-gets every release too, with the same programs. Take them from the workflow run
-that built the release and make the package from them:
+The [Store version](https://apps.microsoft.com/detail/9PHSC4N4824L) is the main download. It has
+the same programs as Setup. Take them from the workflow run that built the
+release and make the package from them:
 
 ```powershell
 gh run download <run> --name programs-<tag> --dir dist/programs
@@ -44,6 +54,9 @@ powershell -ExecutionPolicy Bypass -File tools/store.ps1 -Programs dist/programs
 
 Then upload `dist/Rewarp-Store.msix` in Partner Center. Microsoft signs it. Never
 upload a package without `-Programs`: that one is built on your PC.
+
+`tools/store-signed.ps1` gets the signed file back from the Store, for the release
+on GitHub. It only takes one with the published programs inside.
 
 ## Release notes
 
