@@ -170,18 +170,17 @@ fn is_inno_setup(remover: &Path) -> bool {
 /// delete its data; then what was copied before stays. Gives back whether this
 /// one is to start with Windows, or `None` if there was nothing to copy.
 fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>, io::Result<()>) {
-    const MORE_TRIES: u32 = 2;
     let mark = to.join(TAKING_OVER);
     // Once that version is gone only the mark knows.
     let noted = fs::read_to_string(&mark).ok();
     let mut list_missing = noted.as_deref() == Some(LIST_MISSING);
     let used = list_missing || noted.as_deref().map_or_else(|| AppConfig::exists_in(to), |text| text == USED_BEFORE);
     let with_windows = used || still_there.unwrap_or(noted.as_deref() != Some(NOT_WITH_WINDOWS));
-    let counts = match AppConfig::exists_in(from) {
+    let counts = a_few_times(|| match AppConfig::exists_in(from) {
         // One that was only installed has newer settings, but nobody chose them.
         true if used => AppConfig::look_in(from).map(|settings| settings.is_some_and(|settings| settings.app.welcomed)),
         there => Ok(there),
-    };
+    });
     let mut copied = Ok(());
     if !matches!(counts, Ok(false)) {
         let note = if list_missing {
@@ -194,22 +193,12 @@ fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>
             NOT_WITH_WINDOWS
         };
         let marked = fs::create_dir_all(to).and_then(|()| fs::write(&mark, note));
-        let mut copy = || {
+        let copy = || {
             let list = copy_list(from, to, list_missing);
             list_missing = list.is_err();
             list.and(copy_newer(from, to, &STAYS))
         };
-        copied = counts.and_then(|_| {
-            let mut copied = copy();
-            // A virus scanner may hold on to a file for a moment.
-            for _ in 0..MORE_TRIES {
-                if copied.is_err() {
-                    std::thread::sleep(Duration::from_millis(100));
-                    copied = copy();
-                }
-            }
-            marked.and(copied)
-        });
+        copied = counts.and_then(|_| marked.and(a_few_times(copy)));
     }
     let there = mark.exists();
     if still_there.is_none() {
@@ -220,6 +209,17 @@ fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>
         };
     }
     (there.then_some(with_windows), copied)
+}
+
+/// A virus scanner may hold on to a file for a moment.
+fn a_few_times<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..2 {
+        if let Ok(done) = work() {
+            return Ok(done);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    work()
 }
 
 fn changed(file: &Path) -> Option<SystemTime> {
@@ -660,7 +660,8 @@ mod tests {
         }
         let list = || fs::read_to_string(to.join("clips.db")).unwrap();
         for still_there in [Some(true), None] {
-            let held = fs::File::options().read(true).share_mode(0).open(from.join("settings.toml")).unwrap();
+            let open = || fs::File::options().read(true).share_mode(0).open(from.join("settings.toml"));
+            let held = crate::library::rights::when_free(open).unwrap();
             let error = take_over(&from, &to, still_there).1.unwrap_err().to_string();
             drop(held);
             assert!(error.contains("settings.toml") && to.join(TAKING_OVER).exists() && list() == "store", "{error}");
