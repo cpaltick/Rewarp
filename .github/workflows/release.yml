@@ -15,7 +15,7 @@ on:
 
 permissions:
   contents: write
-  # To read what an earlier run has kept, and to keep store.yml switched on.
+  # To read what an earlier run has kept, and to start store.yml.
   actions: write
 
 jobs:
@@ -119,6 +119,8 @@ jobs:
           gh release upload "$TAG" dist/Rewarp-Setup-x64.exe{,.sha256,.md5} --clobber
           # GitHub turns it off when nothing happened here for 60 days.
           gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/store.yml/enable"
+          # From now on it looks every hour whether the Store has the version.
+          gh workflow run store.yml
 
       # For the workflow that scans again, and to report a false positive in one of
       # them: the file that is reported has to be the very same one.

@@ -25,7 +25,9 @@
    looks every hour whether the Store has the version. Then it adds the file
    Microsoft signed, `Rewarp-Store-x64.msix`, and publishes the draft. So the
    Store, GitHub and the update in the app come out together, all with the
-   programs that were scanned.
+   programs that were scanned. To look at once, start the workflow by hand. The
+   hour is the wait timer of the environment `an-hour-later` in the settings of
+   the repository.
 
 If something is wrong, that workflow publishes nothing and puts "stopped" into
 the title of the draft. Look at its run, then start it by hand with the tag. To
