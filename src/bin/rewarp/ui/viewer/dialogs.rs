@@ -1,4 +1,4 @@
-//! Dialogs over the clip viewer: confirm Save & Replace, and discard edits.
+//! Dialogs over the clip viewer: confirm Save & Replace, and discard a trim.
 
 use super::*;
 
@@ -26,14 +26,14 @@ pub(super) fn render_trim_replace_confirm(state: &mut RewarpUiState, f: &ViewerF
     }
 }
 
-/// Asks before closing with unsaved trim or audio edits.
+/// Asks before leaving with an unsaved trim.
 pub(super) fn render_discard_prompt(state: &mut RewarpUiState, f: &ViewerFrame) {
     let ctx = f.ctx;
     if let Some(leaving) = state.viewer.ask_discard {
         let outcome = rewarp::ui_kit::ConfirmDialog::new(
             "clip_edit_discard",
-            &tr_ui("Discard your edits?"),
-            &tr_ui("Your trim and audio changes to this clip haven't been saved."),
+            &tr_ui("Discard your trim?"),
+            &tr_ui("The trimmed clip hasn't been saved."),
         )
         .confirm(&tr_ui("Discard"))
         .cancel(&tr_ui("Keep editing"))

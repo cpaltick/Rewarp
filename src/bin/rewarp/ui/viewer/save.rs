@@ -61,7 +61,7 @@ fn release_file(state: &mut RewarpUiState, clip: &ClipRecord) {
 }
 
 pub(super) fn copy(state: &mut RewarpUiState, f: &ViewerFrame, l: &ModalLayout) {
-    let text = if f.has_unsaved_edits {
+    let text = if f.has_edits {
         let tracks = track_count(state, l);
         let job = CopyJob {
             clip_id: f.clip.id,

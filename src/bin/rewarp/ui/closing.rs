@@ -123,7 +123,7 @@ fn facts(ctx: &egui::Context, state: &RewarpUiState) -> Facts {
         close_clicked,
         saving_edit: state.editor_save.is_some(),
         allowed: state.frame.may_close,
-        changed_clip: close_clicked && viewer::has_unsaved_edits(state),
+        changed_clip: close_clicked && viewer::has_unsaved_trim(state),
         unfinished: state.unfinished(),
         worth_a_notice: state.link.works()
             && (snapshot.capture.wanted || snapshot.recording.on)
