@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use super::tests::{decoded_mix, frame_data, loudness, movie, packet, sample_data, save, tone, video, CODECS, SEC};
 use super::*;
@@ -31,15 +30,10 @@ fn start(dir: &TestDir, details: &SpoolMeta) -> RecordingSpooler {
     RecordingSpooler::start(spool_dir(dir).join(".recording_1700000000_1.rec"), details).unwrap()
 }
 
-/// In the order in which they would come. Gives the queue time.
+/// In the order in which they would come.
 fn push(spooler: &RecordingSpooler, mut packets: Vec<EncodedPacket>) {
     packets.sort_by_key(|p| (p.pts_100ns, !p.is_video()));
-    for (n, packet) in packets.into_iter().enumerate() {
-        if n % 100 == 99 {
-            std::thread::sleep(Duration::from_millis(30));
-        }
-        spooler.push(packet);
-    }
+    packets.into_iter().for_each(|packet| spooler.push_patiently(packet));
 }
 
 fn sound() -> Vec<EncodedPacket> {
@@ -303,7 +297,7 @@ fn sound_after_the_last_picture_makes_no_track() {
     let details = details(VideoCodec::H264, true);
     let spooler = start(&dir, &details);
     push(&spooler, video(details.codec, 90, 30, 15));
-    spooler.push(packet(PacketTrack::MicAudio, 10 * SEC, SEC / 100, true, vec![9; 1920]));
+    spooler.push_patiently(packet(PacketTrack::MicAudio, 10 * SEC, SEC / 100, true, vec![9; 1920]));
     let spool = spooler.finish();
     assert_eq!(read_spool_meta(&spool).unwrap().ready.unwrap().tracks, 1);
     let [live, slow] = both(&dir, &spool, &details);
@@ -406,13 +400,7 @@ fn a_recording_over_four_gigabytes_is_ready() {
         picture.data = if picture.is_idr_keyframe { key.clone() } else { other.clone() };
     }
     packets.sort_by_key(|p| (p.pts_100ns, !p.is_video()));
-    for (n, packet) in packets.into_iter().enumerate() {
-        // About as fast as a disk takes it.
-        if n % 40 == 39 {
-            std::thread::sleep(Duration::from_millis(400));
-        }
-        spooler.push(packet);
-    }
+    packets.into_iter().for_each(|packet| spooler.push_patiently(packet));
     let spool = spooler.finish();
     let ready = read_spool_meta(&spool).unwrap().ready.expect("it is ready");
     assert!(ready.bytes > 5 << 30 && ready.is_whole(&spool).unwrap());
@@ -465,7 +453,7 @@ fn other_sound_that_is_only_heard_after_the_end_makes_no_track() {
     let spooler = start(&dir, &details);
     let silent = (0..300).map(|n| packet(PacketTrack::OtherAudio, (700 + n) * SEC / 100, SEC / 100, true, vec![0; 1920]));
     push(&spooler, video(details.codec, 90, 30, 15).into_iter().chain(tone(PacketTrack::GameAudio, 440.0, 3)).chain(silent).collect());
-    spooler.push(packet(PacketTrack::OtherAudio, 10 * SEC, SEC / 100, true, vec![99; 1920]));
+    spooler.push_patiently(packet(PacketTrack::OtherAudio, 10 * SEC, SEC / 100, true, vec![99; 1920]));
     let spool = spooler.finish();
     let [live, slow] = both(&dir, &spool, &details);
     assert_eq!(movie(&live).tracks.len(), 3);

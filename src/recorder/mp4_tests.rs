@@ -1,6 +1,6 @@
 //! From the spool to playable files.
 
-use super::tests::{frame, meta, push_patiently};
+use super::tests::{frame, meta};
 use super::*;
 use crate::config::VideoCodec;
 use crate::remuxer::{probe_mp4_metadata, save_mp4};
@@ -29,7 +29,7 @@ fn a_dropped_recording_makes_a_playable_file() {
     let path = spool_dir(&dir).join(".recording_1700000000_1.spool");
     let spooler = RecordingSpooler::start(path, &meta()).unwrap();
     for n in 0..125 {
-        push_patiently(&spooler, frame(n, n == 0, 500));
+        spooler.push_patiently(frame(n, n == 0, 500));
     }
     drop(spooler);
     let found = leftover_spools(&dir);
@@ -44,11 +44,11 @@ fn every_format_gets_a_file_of_its_own_size() {
     let path = spool_dir(&dir).join(".recording_1700000000_1.spool");
     let spooler = RecordingSpooler::start(path, &meta()).unwrap();
     for n in 0..125 {
-        push_patiently(&spooler, frame(n, n == 0, 500));
+        spooler.push_patiently(frame(n, n == 0, 500));
     }
     spooler.begin_stream(SMALL);
     for n in 125..315 {
-        push_patiently(&spooler, frame(n, n == 125, 9_000));
+        spooler.push_patiently(frame(n, n == 125, 9_000));
     }
     let parts = read_spool_parts(&spooler.finish(), &meta()).unwrap();
     let counts: Vec<_> = parts.iter().map(|part| part.packets.len()).collect();
