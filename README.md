@@ -2,7 +2,6 @@
 
 <p><img src="docs/images/banner.png" alt="Rewarp: clip your games, cut them, share them" width="100%" /></p>
 
-<a href="https://apps.microsoft.com/detail/9PHSC4N4824L"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get Rewarp from the Microsoft Store" width="210" /></a><br /><br />
 <a href="https://github.com/reqonn/Rewarp/releases/latest"><img src="https://img.shields.io/github/v/release/reqonn/Rewarp?style=for-the-badge&labelColor=1c1c1f&label=Setup&color=3a3a40" alt="Setup file of the latest version" height="30" /></a>
 <a href="https://rewarp.app"><img src="https://img.shields.io/badge/Website-rewarp.app-3a3a40?style=for-the-badge&labelColor=1c1c1f" alt="Website: rewarp.app" height="30" /></a>
 <a href="https://discord.gg/jTRsPrsqxh"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&labelColor=1c1c1f&logo=discord&logoColor=white" alt="Join the Discord" height="30" /></a><br />
@@ -11,6 +10,8 @@
 
 **A fast, lightweight game clipper for Windows, written in Rust.**<br />
 No account. No ads. No tracking.
+
+<a href="https://apps.microsoft.com/detail/9PHSC4N4824L"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get Rewarp from the Microsoft Store" width="210" /></a>
 
 </div>
 
