@@ -75,8 +75,8 @@ pub(super) fn copy(state: &mut RewarpUiState, f: &ViewerFrame, l: &ModalLayout) 
         muted: state.effective_muted_tracks(tracks),
         volumes: state.active_stem_gains_vec(tracks),
     };
-    state.viewer.trim.taken = Some(job.range);
+    let trim = if f.is_trimmed(state) { state.hand_out_trim() } else { None };
     let ctx = f.ctx.clone();
-    state.waiting.copy = Some(job.start(move || ctx.request_repaint()));
+    state.waiting.copy = Some((job.start(move || ctx.request_repaint()), trim));
     state.banner = Some(("Copying your edited clip...".to_owned(), f.now_secs));
 }

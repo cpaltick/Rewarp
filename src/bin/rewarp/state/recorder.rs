@@ -75,8 +75,8 @@ pub(super) struct RecorderLink {
     /// Backups that are being restored, oldest first: the clips folder at the
     /// time each was asked for. Settings wait until they are done.
     restoring: Vec<String>,
-    /// An edit the recorder could not save. Without an answer it may still be
-    /// busy with it.
+    /// An edit that did not become a file. Without an answer the recorder may
+    /// still be busy with it.
     not_saved: Option<TrimEdit>,
     last_question_at: f64,
     /// The lists held here cannot be trusted: ask for them, changed or not.
@@ -239,6 +239,8 @@ impl RewarpUiState {
         changed |= self.take_game_icons();
         changed |= self.take_bulk_export(now_secs);
         changed |= self.take_answers(now_secs);
+        self.take_edited_copy(now_secs);
+        self.take_compressed(now_secs);
         self.open_unsaved_edit(ctx, now_secs);
         if changed {
             ctx.request_repaint();
@@ -248,8 +250,6 @@ impl RewarpUiState {
         self.restart_lost_recorder(now_secs);
         self.send_settled_settings(ctx, now_secs);
         self.poll_updates();
-        self.take_edited_copy(now_secs);
-        self.take_compressed(now_secs);
         self.ask_for_news(ctx, now_secs);
     }
 
@@ -546,6 +546,10 @@ impl RewarpUiState {
             self.take_answer(answer, now_secs);
         }
         any
+    }
+
+    pub(super) fn open_again(&mut self, edit: TrimEdit) {
+        self.recorder.not_saved = Some(edit);
     }
 
     /// The clip opens again as it was edited, unless something else was begun.

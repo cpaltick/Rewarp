@@ -680,7 +680,9 @@ fn muted_tracks_beyond_the_count_are_left_out() {
 
 fn running_export(state: &mut RewarpUiState) -> Sender<Result<Compressed, String>> {
     let (tx, result) = channel();
+    let trim = state.hand_out_trim();
     state.export.running = Some(RunningExport {
+        trim,
         cancel: Arc::default(),
         result,
     });
@@ -729,7 +731,7 @@ fn only_a_trim_that_got_somewhere_goes_without_a_question() {
         state.reset_viewer_for(&clip(7, 1, 20.0), 1.0);
         state.viewer.trim.from = 3.0;
         assert!(crate::ui::has_unsaved_trim(state));
-        state.viewer.trim.taken = Some((3.0, 20.0));
+        state.hand_out_trim();
         assert!(!crate::ui::has_unsaved_trim(state));
     };
     trimmed(&mut state);
@@ -739,7 +741,7 @@ fn only_a_trim_that_got_somewhere_goes_without_a_question() {
     for (result, asks) in [(Ok(()), false), (Err("locked".to_owned()), true)] {
         trimmed(&mut state);
         let (tx, rx) = channel();
-        state.waiting.copy = Some(rx);
+        state.waiting.copy = Some((rx, state.hand_out_trim()));
         tx.send(result).unwrap();
         state.take_edited_copy(1.0);
         assert_eq!(crate::ui::has_unsaved_trim(&state), asks);
@@ -755,6 +757,38 @@ fn only_a_trim_that_got_somewhere_goes_without_a_question() {
     let _thread = running_export(&mut state);
     state.cancel_export(1.0);
     assert!(crate::ui::has_unsaved_trim(&state), "stopped");
+}
+
+#[test]
+fn a_trim_without_a_file_opens_again() {
+    let ctx = egui::Context::default();
+    let closed = |fail: &dyn Fn(&mut RewarpUiState), open: Option<i64>| {
+        let (mut state, _recorder) = test_state();
+        state.snapshot.library.clips = vec![clip(7, 1, 20.0), clip(8, 1, 20.0)];
+        state.reset_viewer_for(&clip(7, 1, 20.0), 1.0);
+        (state.viewer.trim.from, state.viewer.muted_tracks) = (3.0, vec![1]);
+        fail(&mut state);
+        state.close_clip_modal();
+        if let Some(id) = open {
+            state.reset_viewer_for(&clip(id, 1, 20.0), 2.0);
+        }
+        state.poll_background_ipc(&ctx, 3.0);
+        state
+    };
+    let copying = |state: &mut RewarpUiState| {
+        let (tx, rx) = channel();
+        state.waiting.copy = Some((rx, state.hand_out_trim()));
+        tx.send(Err("locked".to_owned())).unwrap();
+    };
+    let compressing = |state: &mut RewarpUiState| running_export(state).send(Err("disk full".to_owned())).unwrap();
+    for fail in [&copying as &dyn Fn(&mut RewarpUiState), &compressing] {
+        let state = closed(fail, None);
+        assert_eq!((state.viewer.clip, state.viewer.trim.range()), (Some(7), (3.0, 20.0)));
+        assert_eq!(state.viewer.muted_tracks, [1]);
+        assert!(crate::ui::has_unsaved_trim(&state));
+        let busy = closed(fail, Some(8));
+        assert_eq!((busy.viewer.clip, busy.viewer.trim.from), (Some(8), 0.0), "another clip was opened");
+    }
 }
 
 #[test]
@@ -786,7 +820,7 @@ fn copies_are_told() {
         assert!(state.waiting.export.is_none());
     }
     let (tx, rx) = channel();
-    state.waiting.copy = Some(rx);
+    state.waiting.copy = Some((rx, None));
     tx.send(Err("locked".into())).unwrap();
     state.poll_background_ipc(&ctx, 1.0);
     assert_eq!(banner(&state), "Nothing was copied: locked");

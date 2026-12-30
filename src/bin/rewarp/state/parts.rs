@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use egui::TextureHandle;
 use rewarp::config::AppConfig;
+use rewarp::ipc::TrimEdit;
 use rewarp::library::ExternalClipSource;
 
 use super::{NavTab, SettingsCategory, SortOrder, UpdateStatus};
@@ -210,7 +211,8 @@ pub struct RenameDialog {
 pub struct Waiting {
     /// (copied, failed)
     pub export: Option<Receiver<(usize, usize)>>,
-    pub copy: Option<Receiver<Result<(), String>>>,
+    /// An edited copy, and the trim that is in it.
+    pub copy: Option<(Receiver<Result<(), String>>, Option<TrimEdit>)>,
     /// Percent of a running compress job.
     pub compress: Option<Arc<AtomicU32>>,
 }

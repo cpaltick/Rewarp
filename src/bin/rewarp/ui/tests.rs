@@ -199,7 +199,7 @@ fn closing_names_all_that_is_under_way() {
     let (ctx, mut state) = (context(), RewarpUiState::for_tests());
     let (_copied, export) = std::sync::mpsc::channel();
     let (_made, copy) = std::sync::mpsc::channel();
-    (state.waiting.export, state.waiting.copy) = (Some(export), Some(copy));
+    (state.waiting.export, state.waiting.copy) = (Some(export), Some((copy, None)));
     frame_with_close(&ctx, &mut state);
     let mut asked = || {
         let shown = (0..8).map(|_| texts(&frame(&ctx, &mut state, vec![]))).last().unwrap();
