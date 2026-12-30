@@ -582,8 +582,7 @@ impl RewarpUiState {
         let busy = self.viewer.clip.is_some() || self.editor.is_some() || self.photo.is_some();
         let Some(clip) = self.any_clip(edit.id).filter(|_| !busy).cloned() else { return };
         self.open_clip_modal_with_ctx(ctx, &clip, now_secs);
-        (self.viewer.trim.from, self.viewer.trim.to) = (edit.start_secs, edit.end_secs);
-        self.viewer.muted_tracks = edit.muted_audio_tracks;
+        self.show_edit(edit);
     }
 
     fn take_answer(&mut self, answer: Answer, now_secs: f64) {
@@ -603,7 +602,9 @@ impl RewarpUiState {
             // The change is already on screen but did not happen. The recorder
             // sees no news in that, so ask for its lists explicitly.
             self.recorder.needs_full_lists = true;
-            self.recorder.not_saved = answer.edit;
+            if answer.edit.is_some() {
+                self.recorder.not_saved = answer.edit;
+            }
         }
         if let Some(snapshot) = response.state {
             // An older snapshot would undo what is already shown.

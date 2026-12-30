@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use rewarp::ipc::TrimEdit;
 use rewarp::library::{ClipRecord, Mark};
 use rewarp::player::AudioTrackInfo;
 
@@ -69,6 +70,16 @@ impl RewarpUiState {
     fn forget_backdrop(&mut self) {
         self.viewer.backdrop = None;
         self.viewer.backdrop_asked_at = None;
+    }
+
+    /// Goes back to a trim, and to the sounds that were switched off with it.
+    pub(super) fn show_edit(&mut self, edit: TrimEdit) {
+        (self.viewer.trim.from, self.viewer.trim.to) = (edit.start_secs, edit.end_secs);
+        self.viewer.muted_tracks = edit.muted_audio_tracks;
+        if let Some(decoder) = &self.player.decoder {
+            decoder.set_muted_tracks(self.viewer.muted_tracks.clone());
+            decoder.set_track_volumes(self.active_stem_gains_vec(usize::MAX));
+        }
     }
 
     /// The muted tracks this clip really has.

@@ -494,9 +494,12 @@ fn an_edit_that_was_not_saved_opens_again() {
         let (mut state, recorder) = test_state();
         state.snapshot.library.clips = vec![clip(7, 1, 20.0), clip(8, 1, 20.0)];
         state.dispatch_ipc(Request::SaveEdit(edit.clone()), 0.0);
+        state.dispatch_ipc(Request::Record, 0.0);
         state.viewer.clip = busy_with;
         let reply = Reply { ok, message: Some("The clip is in use".into()), ..Default::default() };
         recorder.answer(&recorder.next(), reply);
+        // This was refused as well before the window looked.
+        recorder.answer(&recorder.next(), Reply::default());
         state.poll_background_ipc(&ctx, 1.0);
         assert_eq!(banner(&state), "The clip is in use");
         state
@@ -786,8 +789,29 @@ fn a_trim_without_a_file_opens_again() {
         assert_eq!((state.viewer.clip, state.viewer.trim.range()), (Some(7), (3.0, 20.0)));
         assert_eq!(state.viewer.muted_tracks, [1]);
         assert!(crate::ui::has_unsaved_trim(&state));
+        let again = closed(fail, Some(7));
+        assert_eq!((again.viewer.trim.range(), again.viewer.muted_tracks.as_slice()), ((3.0, 20.0), &[1][..]));
         let busy = closed(fail, Some(8));
         assert_eq!((busy.viewer.clip, busy.viewer.trim.from), (Some(8), 0.0), "another clip was opened");
+    }
+}
+
+#[test]
+fn stopping_puts_the_trim_back_into_its_clip() {
+    for open in [None, Some(7), Some(8)] {
+        let (mut state, _recorder) = test_state();
+        state.snapshot.library.clips = vec![clip(7, 1, 20.0), clip(8, 1, 20.0)];
+        state.reset_viewer_for(&clip(7, 1, 20.0), 1.0);
+        state.viewer.trim.from = 3.0;
+        let _thread = running_export(&mut state);
+        state.close_clip_modal();
+        if let Some(id) = open {
+            state.reset_viewer_for(&clip(id, 1, 20.0), 2.0);
+        }
+        state.cancel_export(3.0);
+        state.poll_background_ipc(&egui::Context::default(), 3.0);
+        assert_eq!(state.viewer.clip, open, "none opens by itself");
+        assert_eq!(crate::ui::has_unsaved_trim(&state), open == Some(7));
     }
 }
 

@@ -248,10 +248,11 @@ impl RewarpUiState {
     /// again.
     fn keep_trim(&mut self, trim: Option<TrimEdit>) {
         let Some(trim) = trim else { return };
-        if self.viewer.clip == Some(trim.id) {
-            self.viewer.trim.taken = None;
-        } else {
+        if self.viewer.clip != Some(trim.id) {
             self.open_again(trim);
+        } else if self.viewer.trim.taken.take().is_none() && !crate::ui::has_unsaved_trim(self) {
+            // It was closed and opened by hand.
+            self.show_edit(trim);
         }
     }
 }
@@ -431,9 +432,8 @@ impl RewarpUiState {
         if let Some(job) = self.export.running.take() {
             job.cancel.store(true, Ordering::Relaxed);
             self.waiting.compress = None;
-            if job.trim.is_some_and(|trim| self.viewer.clip == Some(trim.id)) {
-                self.viewer.trim.taken = None;
-            }
+            // Stopped on purpose, so a clip that was closed stays closed.
+            self.keep_trim(job.trim.filter(|trim| self.viewer.clip == Some(trim.id)));
             self.show_banner("Stopped", now_secs);
         }
     }
