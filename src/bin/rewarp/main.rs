@@ -27,8 +27,7 @@ fn main() {
     if scripted {
         rewarp::audio::out::SILENT.store(true, Ordering::Relaxed);
     }
-    if !store::is_ready() {
-        store::ask_to_remove_the_website_version();
+    if !store::is_ready() && !store::replace_the_website_version() {
         return;
     }
     let role = match photo_to_edit(&args) {

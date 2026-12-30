@@ -19,7 +19,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetMessageW, KillTimer, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetTimer, TranslateMessage, HICON, IDI_APPLICATION, MSG, MSGFLT_ALLOW, SW_SHOWNORMAL, WINDOW_EX_STYLE,
+    SetTimer, TranslateMessage, ENDSESSION_CLOSEAPP, HICON, IDI_APPLICATION, MSG, MSGFLT_ALLOW, SW_SHOWNORMAL, WINDOW_EX_STYLE,
     WM_APP, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM,
     WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
 };
@@ -253,10 +253,16 @@ unsafe extern "system" fn on_message(
                 }
             }
             WM_ENDSESSION if wparam.0 != 0 => {
-                log::info("daemon", "exit: Windows shuts down or signs out");
+                // For a new version from the Store only this program has to go.
+                let only_this = lparam.0 as u32 & ENDSESSION_CLOSEAPP != 0;
+                let why = if only_this { "has to close it, as for an update" } else { "shuts down or signs out" };
+                log::info("daemon", &format!("exit: Windows {why}"));
                 super::crash::ENDING.store(true, Ordering::Release);
                 if core.is_some_and(|core| !finish_saves(core, SESSION_ENDS_WITHIN)) {
                     log::warn("daemon", "there was no time to finish saving");
+                }
+                if only_this {
+                    PostQuitMessage(0);
                 }
             }
             WM_CLOSE | WM_DESTROY => {
