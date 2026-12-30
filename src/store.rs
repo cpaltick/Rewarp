@@ -177,10 +177,13 @@ fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>
     let mut list_missing = noted.as_deref() == Some(LIST_MISSING);
     let used = list_missing || noted.as_deref().map_or_else(|| AppConfig::exists_in(to), |text| text == USED_BEFORE);
     let with_windows = used || still_there.unwrap_or(noted.as_deref() != Some(NOT_WITH_WINDOWS));
-    // One that was only installed has newer settings, but nobody chose them.
-    let set_up = || AppConfig::look_in(from).is_some_and(|settings| settings.app.welcomed);
+    let counts = match AppConfig::exists_in(from) {
+        // One that was only installed has newer settings, but nobody chose them.
+        true if used => AppConfig::look_in(from).map(|settings| settings.is_some_and(|settings| settings.app.welcomed)),
+        there => Ok(there),
+    };
     let mut copied = Ok(());
-    if AppConfig::exists_in(from) && (!used || set_up()) {
+    if !matches!(counts, Ok(false)) {
         let note = if list_missing {
             LIST_MISSING
         } else if used {
@@ -196,15 +199,17 @@ fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>
             list_missing = list.is_err();
             list.and(copy_newer(from, to, &STAYS))
         };
-        copied = copy();
-        // A virus scanner may hold on to a file for a moment.
-        for _ in 0..MORE_TRIES {
-            if copied.is_err() {
-                std::thread::sleep(Duration::from_millis(100));
-                copied = copy();
+        copied = counts.and_then(|_| {
+            let mut copied = copy();
+            // A virus scanner may hold on to a file for a moment.
+            for _ in 0..MORE_TRIES {
+                if copied.is_err() {
+                    std::thread::sleep(Duration::from_millis(100));
+                    copied = copy();
+                }
             }
-        }
-        copied = marked.and(copied);
+            marked.and(copied)
+        });
     }
     let there = mark.exists();
     if still_there.is_none() {
@@ -642,6 +647,26 @@ mod tests {
         let read = |file: &str| fs::read_to_string(to.join(file)).unwrap();
         assert_eq!((read("settings.toml"), read("clips.db")), ("store".into(), "website".into()));
         assert!(!from.join("settings.toml").exists());
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_are_looked_at_again() {
+        let root = TestDir::new("store-unread");
+        let (from, to) = (root.join("Rewarp"), root.join("LocalState"));
+        for (dir, name, day) in [(&from, "website", 2), (&to, "store", 1)] {
+            fs::create_dir_all(dir).unwrap();
+            write_at(&dir.join("settings.toml"), "app.welcomed = true", day);
+            write_at(&dir.join("clips.db"), name, day);
+        }
+        let list = || fs::read_to_string(to.join("clips.db")).unwrap();
+        for still_there in [Some(true), None] {
+            let held = fs::File::options().read(true).share_mode(0).open(from.join("settings.toml")).unwrap();
+            let error = take_over(&from, &to, still_there).1.unwrap_err().to_string();
+            drop(held);
+            assert!(error.contains("settings.toml") && to.join(TAKING_OVER).exists() && list() == "store", "{error}");
+        }
+        take_over(&from, &to, None).1.unwrap();
+        assert!(!to.join(TAKING_OVER).exists() && list() == "website");
     }
 
     /// Writes a file that was changed on that day.
