@@ -11,7 +11,7 @@ use rewarp::editor::render::{render as render_video, Options, CANCELLED};
 use rewarp::editor::Project;
 use rewarp::ipc::Request;
 use rewarp::config::{LibrarySettings, VideoCodec};
-use rewarp::library::{ClipRecord, Layout};
+use rewarp::library::{is_inside, ClipRecord, Layout};
 use rewarp::ui_kit::{ConfirmDialog, DialogOutcome};
 
 use super::Editor;
@@ -153,12 +153,15 @@ fn out_path(source: &Path, clips_folder: &Path, layout: Layout) -> PathBuf {
     source.with_file_name(name)
 }
 
-/// The clips an edit is made of. A sound that was taken off its video only knows
-/// the file.
+/// The clips an edit is made of. Of a sound that was taken off its video, and of
+/// a video that came from the PC, only the file is known.
 fn used(project: &Project, clips: &[ClipRecord]) -> Vec<i64> {
-    let heard = |clip: &&ClipRecord| project.music.iter().any(|sound| sound.path == clip.file);
-    let seen = project.media.iter().filter_map(|media| media.clip);
-    seen.chain(clips.iter().filter(heard).map(|clip| clip.id)).collect()
+    let videos = project.media.iter().filter(|media| media.clip.is_none()).map(|media| &media.path);
+    let files: Vec<_> = project.music.iter().map(|sound| &sound.path).chain(videos).collect();
+    // The same file can be written in several ways.
+    let by_file = |clip: &&ClipRecord| files.iter().any(|file| is_inside(Path::new(&clip.file), Path::new(file)));
+    let known = project.media.iter().filter_map(|media| media.clip);
+    known.chain(clips.iter().filter(by_file).map(|clip| clip.id)).collect()
 }
 
 fn start(ctx: &egui::Context, e: &Editor, library: &LibrarySettings, clips: &[ClipRecord]) -> SaveJob {
@@ -214,11 +217,13 @@ mod tests {
     use crate::ui::viewer::tests::clip;
 
     #[test]
-    fn a_sound_counts_as_the_clip_it_was_taken_off() {
-        let clips = [1, 2, 3].map(|id| ClipRecord { file: format!("{id}.mp4"), ..clip(id) });
-        let mut project = Project::new(Media { clip: Some(1), ..Media::picture("1.mp4".into(), "a".into(), 320, 180) });
-        project.add_music("3.mp4".into(), "b".into(), 5.0, 0.0);
-        assert_eq!(used(&project, &clips), [1, 3]);
+    fn a_file_counts_as_the_clip_it_belongs_to() {
+        let clips = [1, 2, 3, 4].map(|id| ClipRecord { file: format!(r"C:\Clips\{id}.mp4"), ..clip(id) });
+        let video = |file: &str| Media::picture(file.into(), "a".into(), 320, 180);
+        let mut project = Project::new(Media { clip: Some(1), ..video(r"C:\Clips\1.mp4") });
+        project.add_music(r"C:\Clips\3.mp4".into(), "b".into(), 5.0, 0.0);
+        project.media.push(video("c:/clips/4.mp4"));
+        assert_eq!(used(&project, &clips), [1, 3, 4]);
     }
 
     #[test]
