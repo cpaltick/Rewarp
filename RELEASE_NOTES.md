@@ -42,4 +42,4 @@ Cloud storage, custom frame rates and a snipping tool.
 
 **To install:** get Rewarp from the [Microsoft Store](https://apps.microsoft.com/detail/9PHSC4N4824L), or run `Rewarp-Setup-x64.exe` below. To update, click the bell in the app. Your clips and settings stay.
 
-[Report a problem](https://github.com/reqonn/Rewarp/issues) · [Privacy](https://github.com/reqonn/Rewarp/blob/main/docs/PRIVACY.md) · [Code signing](https://github.com/reqonn/Rewarp/blob/main/docs/CODE_SIGNING.md)
+[Switch to the Store version](https://github.com/reqonn/Rewarp#switch-to-the-store-version) · [Report a problem](https://github.com/reqonn/Rewarp/issues) · [Privacy](https://github.com/reqonn/Rewarp/blob/main/docs/PRIVACY.md) · [Code signing](https://github.com/reqonn/Rewarp/blob/main/docs/CODE_SIGNING.md)

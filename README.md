@@ -71,9 +71,10 @@ Download **[Rewarp-Setup-x64.exe](https://github.com/reqonn/Rewarp/releases/late
 
 ### Switch to the Store version
 
-1. Install Rewarp from the [Microsoft Store](https://apps.microsoft.com/detail/9PHSC4N4824L) and open it.
-2. It asks you to remove the old version. Choose **Yes** when that asks to keep your settings.
-3. Open Rewarp again. Your clips and settings are there.
+1. Remove Rewarp in the Windows settings. Choose **Yes** when it asks to keep your settings.
+2. Install Rewarp from the [Microsoft Store](https://apps.microsoft.com/detail/9PHSC4N4824L) and open it.
+
+Your clips and settings are still there.
 
 ## Keys
 

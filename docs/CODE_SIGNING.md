@@ -6,7 +6,7 @@ want to sign it once the project is bigger.
 
 - **What gets released:** only files that [GitHub Actions](../.github/workflows/release.yml)
   builds from the source code in this repository. No release is built on a
-  private PC. The Store version has the same program files.
+  private PC. The Store version is [made from the same program files](RELEASING.md#microsoft-store).
 - **Who may change the code:** [reqonn](https://github.com/reqonn). Pull requests
   from others are reviewed before they are merged.
 - **Who approves a release:** [reqonn](https://github.com/reqonn).

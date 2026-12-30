@@ -34,8 +34,16 @@ of the other scanners: https://docs.virustotal.com/docs/false-positive-contacts
 ## Microsoft Store
 
 The [Store version](https://apps.microsoft.com/detail/9PHSC4N4824L) is the main download, so it
-gets every release too. Run `tools/store.ps1` on the published version and upload
-`dist/Rewarp-Store.msix` in Partner Center. Microsoft signs it.
+gets every release too, with the same programs. Take them from the workflow run
+that built the release and make the package from them:
+
+```powershell
+gh run download <run> --name programs-<tag> --dir dist/programs
+powershell -ExecutionPolicy Bypass -File tools/store.ps1 -Programs dist/programs
+```
+
+Then upload `dist/Rewarp-Store.msix` in Partner Center. Microsoft signs it. Never
+upload a package without `-Programs`: that one is built on your PC.
 
 ## Release notes
 
