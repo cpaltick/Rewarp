@@ -31,7 +31,7 @@ mod remake_test;
 #[cfg(test)]
 mod quality_test;
 
-pub use hardware::{detect_hardware, detect_hardware_anew, is_eco_active, Codecs, Gpu, HardwareInfo};
+pub use hardware::{detect_hardware, detect_hardware_anew, has_graphics_card, is_eco_active, Codecs, Gpu, HardwareInfo};
 pub use laps::lap;
 pub use probe::probe_encode_budget;
 pub(crate) use remake::{make_again, Again};
