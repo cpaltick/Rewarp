@@ -10,7 +10,8 @@ Fixes for the player, the storage limit and the Microsoft Store version.
 ### Fixed
 - Player asking to discard changes after you turn off sounds
 - Player asking to discard a trim you already copied or compressed
-- Trims lost when a clip could not be saved
+- Trims lost when saving, copying or compressing failed
+- Clips deleted when a new clips folder or an import is over your storage limit
 - Trim ignored by "Make a montage"
 - Compress window staying open in full screen
 - Recording not working for a second Windows user on the same PC
