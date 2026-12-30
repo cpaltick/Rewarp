@@ -12,26 +12,31 @@ pub use pipe::run_pipe_server;
 pub use start::{ensure_daemon_running, is_recorder_running, recorder_mutex};
 pub use state::*;
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 
 use crate::config::{AppConfig, WindowSettings};
 use crate::library::ExternalClipSource;
 
 pub const RECORDER_EXE: &str = "rewarp-recorder.exe";
 
-const LIVE_PIPE: &str = r"\\.\pipe\RewarpCaptureDaemonPipe";
-const DEV_PIPE: &str = r"\\.\pipe\RewarpCaptureDaemonPipe-Dev";
-
-/// The pipe of the installed recorder, or a separate one for a scripted run
-/// so that it never talks to the user's own recorder.
+/// The pipe of the recorder in this Windows session. Names of pipes count for
+/// the whole PC, and two people can be signed in at once. A scripted run has a
+/// pipe of its own, so that it never talks to the user's own recorder.
 pub fn pipe_name() -> &'static str {
-    if crate::scripted::alone() {
-        DEV_PIPE
-    } else {
-        LIVE_PIPE
-    }
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        let mut session = 0;
+        // SAFETY: only writes the number.
+        if let Err(e) = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } {
+            crate::log::warn("ipc", &format!("Windows does not tell the session: {e}"));
+        }
+        let dev = if crate::scripted::alone() { "-Dev" } else { "" };
+        format!(r"\\.\pipe\RewarpCaptureDaemonPipe-{session}{dev}")
+    })
 }
 
 /// The changes the clip editor wants made to a clip. Times are in seconds,
@@ -183,6 +188,14 @@ mod tests {
         assert!(serde_json::from_str::<Request>(r#"{"cmd":"NotYetInvented"}"#).is_err());
         let there_and_back = json(&Request::Clip { id: 4, change: ClipChange::Title("a".into()) });
         assert_eq!(json(&serde_json::from_str(&there_and_back).unwrap()), there_and_back);
+    }
+
+    #[test]
+    fn every_windows_session_has_a_pipe_of_its_own() {
+        let name = pipe_name();
+        let session = name.strip_prefix(r"\\.\pipe\RewarpCaptureDaemonPipe-").unwrap();
+        // Programs of a person never run in 0.
+        assert!(session.parse::<u32>().is_ok_and(|session| session > 0), "{name}");
     }
 
     #[test]
