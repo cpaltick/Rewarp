@@ -5,10 +5,13 @@ use super::*;
 /// What was chosen in the window view. It happens after the frame is drawn, so
 /// no part of it mixes the old clip with the new state.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Action {
+pub(in crate::ui) enum Action {
     Close,
     Delete,
     Open(i64),
+    Copy,
+    /// To this many megabytes.
+    Compress(u32),
     Edit,
     Montage,
     Save { overwrite: bool },
@@ -25,7 +28,9 @@ impl Action {
             Action::Open(id) => {
                 request_open(state, f, id);
             }
-            Action::Edit if f.has_unsaved_edits => crate::ui::editor::go_on_with(f.ctx, state, f.clip),
+            Action::Copy => save::copy(state, f, l),
+            Action::Compress(mb) => compress::begin(state, f, compress::saved_options(state, mb)),
+            Action::Edit if f.has_edits => crate::ui::editor::go_on_with(f.ctx, state, f.clip),
             Action::Edit => crate::ui::editor::open(f.ctx, state, f.clip),
             Action::Montage => crate::ui::editor::start_montage(f.ctx, state, vec![f.clip.clone()]),
             Action::Save { overwrite } => action_row::save_edits(state, f, l, overwrite),
@@ -35,9 +40,9 @@ impl Action {
     }
 }
 
-/// Closes the viewer, or asks first when edits would be lost. True = closed.
+/// Closes the viewer, or asks first when a trim would be lost. True = closed.
 pub(super) fn request_close(state: &mut RewarpUiState, f: &ViewerFrame) -> bool {
-    if f.has_unsaved_edits {
+    if f.would_lose_trim(state) {
         state.viewer.ask_discard = Some(Leaving::Clip);
         return false;
     }
@@ -45,13 +50,13 @@ pub(super) fn request_close(state: &mut RewarpUiState, f: &ViewerFrame) -> bool 
     true
 }
 
-/// Goes to another clip, or asks first when edits would be lost. True = it is
+/// Goes to another clip, or asks first when a trim would be lost. True = it is
 /// the open one now.
 pub(super) fn request_open(state: &mut RewarpUiState, f: &ViewerFrame, id: i64) -> bool {
     if f.modal_blocked {
         return false;
     }
-    if f.has_unsaved_edits {
+    if f.would_lose_trim(state) {
         state.viewer.ask_discard = Some(Leaving::ForClip(id));
         return false;
     }

@@ -3,6 +3,7 @@
 
 mod clips;
 mod edits;
+mod limit;
 mod settings;
 
 // The kept submodules take their names from here.
@@ -12,12 +13,14 @@ use std::sync::MutexGuard;
 
 use rewarp::backup;
 use rewarp::ipc::{ClipChange, Request};
-use rewarp::library::{scan_external_clip_sources, Layout};
+use rewarp::library::{scan_external_clip_sources, ClipRecord, Layout};
+use rewarp::remuxer::Mp4Metadata;
 
 use super::core::{hold, with_library};
 use super::games::PREFERRED_GAME_CHANGED;
 
 pub(super) use clips::sync_library;
+pub(super) use limit::{make_room, ComingIn, Room};
 
 pub(super) type Answer = Result<Reply, String>;
 
@@ -149,6 +152,7 @@ fn answer(request: Request, core: &Core) -> Answer {
         Request::Clip { id, change: ClipChange::OutOfTrash } => {
             let mut c = hold(core);
             c.library.undo_delete_clip(id)?;
+            c.room.keep(id);
             c.forget_undo(|deleted| deleted == id);
             // Files in the Trash are left alone, so it may not be up to date.
             c.tag_later(id);
@@ -175,10 +179,11 @@ fn answer(request: Request, core: &Core) -> Answer {
             say(&mut c, "Trash emptied")
         }
         Request::SaveEdit(edit) => edits::trim(core, &edit),
-        Request::AddEdited { path, source_id, title } => {
-            edits::add_edited(core, Path::new(&path), source_id, title.trim())
+        Request::AddEdited { path, source_id, title, used } => {
+            edits::add_edited(core, Path::new(&path), source_id, title.trim(), used)
         }
 
+        Request::Limit { gb, delete_oldest, agreed } => limit::set(core, gb, delete_oldest, agreed.into_iter().collect()),
         Request::MoveLibrary { to: path } => clips::set_folder(core, path),
         Request::Import { folders, move_files } => {
             clips::import(core, folders, move_files)
@@ -421,18 +426,22 @@ mod tests {
         assert_eq!(core.saved_settings(), AppConfig { window, ..before });
     }
 
-    /// The window still has the settings from before a hotkey was pressed.
+    /// The window still has the settings from before a hotkey was pressed, or
+    /// before the recorder stopped deleting old clips.
     #[test]
-    fn older_settings_do_not_undo_a_hotkey() {
+    fn older_settings_undo_nothing() {
         let core = TestCore::new();
         let mut old = core.hold().config.clone();
         (old.replay.on, old.sound.mic.on, old.video.quality) = (true, true, 27);
+        (old.library.folder, old.library.limit_gb, old.library.delete_oldest) = ("D:/before".into(), 20, true);
         core.hold().set_replay(false);
         core.hold().set_microphone(false);
+        let library = core.hold().config.library.clone();
         assert!(ask(&core, Request::Settings(old)).ok);
         let core = core.hold();
         let config = &core.config;
         assert_eq!((config.replay.on, config.sound.mic.on, config.video.quality), (false, false, 27));
+        assert_eq!(config.library, library);
     }
 
     #[test]

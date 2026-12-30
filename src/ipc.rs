@@ -12,26 +12,31 @@ pub use pipe::run_pipe_server;
 pub use start::{ensure_daemon_running, is_recorder_running, recorder_mutex};
 pub use state::*;
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 
 use crate::config::{AppConfig, WindowSettings};
 use crate::library::ExternalClipSource;
 
 pub const RECORDER_EXE: &str = "rewarp-recorder.exe";
 
-const LIVE_PIPE: &str = r"\\.\pipe\RewarpCaptureDaemonPipe";
-const DEV_PIPE: &str = r"\\.\pipe\RewarpCaptureDaemonPipe-Dev";
-
-/// The pipe of the installed recorder, or a separate one for a scripted run
-/// so that it never talks to the user's own recorder.
+/// The pipe of the recorder in this Windows session. Names of pipes count for
+/// the whole PC, and two people can be signed in at once. A scripted run has a
+/// pipe of its own, so that it never talks to the user's own recorder.
 pub fn pipe_name() -> &'static str {
-    if crate::scripted::alone() {
-        DEV_PIPE
-    } else {
-        LIVE_PIPE
-    }
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        let mut session = 0;
+        // SAFETY: only writes the number.
+        if let Err(e) = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } {
+            crate::log::warn("ipc", &format!("Windows does not tell the session: {e}"));
+        }
+        let dev = if crate::scripted::alone() { "-Dev" } else { "" };
+        format!(r"\\.\pipe\RewarpCaptureDaemonPipe-{session}{dev}")
+    })
 }
 
 /// The changes the clip editor wants made to a clip. Times are in seconds,
@@ -84,9 +89,19 @@ pub enum Request {
     /// The same change to many clips, answered once.
     Clips { ids: Vec<i64>, change: ClipChange },
     SaveEdit(TrimEdit),
-    AddEdited { path: String, source_id: i64, title: String },
+    /// A file of the editor. The clips in it are `used`.
+    AddEdited {
+        path: String,
+        source_id: i64,
+        title: String,
+        #[serde(default)]
+        used: Vec<i64>,
+    },
     EmptyTrash,
 
+    /// How many GB clips may take (0: no limit), and whether the oldest are
+    /// deleted for it. `agreed`: those that go at once, as the user was told.
+    Limit { gb: u32, delete_oldest: bool, agreed: Vec<i64> },
     MoveLibrary { to: String },
     FindOtherClips,
     Import { folders: Vec<String>, move_files: bool },
@@ -122,7 +137,7 @@ impl Request {
             Self::SaveEdit(_) => EDIT,
             Self::Import { .. } | Self::FindOtherClips | Self::MoveLibrary { .. } => MANY_FILES,
             Self::Restore { .. } | Self::AddEdited { .. } | Self::EmptyTrash | Self::Clips { .. } => MANY_FILES,
-            Self::MeasureEncoder | Self::Settings(_) | Self::BackUp => SOME_WORK,
+            Self::MeasureEncoder | Self::Settings(_) | Self::Limit { .. } | Self::BackUp => SOME_WORK,
             _ => AT_ONCE,
         })
     }
@@ -157,10 +172,10 @@ pub fn send_request(request: &Request) -> Result<Reply, String> {
     pipe::ask(pipe_name(), request, request.patience())
 }
 
-/// Gives the recorder the settings while the window closes. It saves them.
-pub fn hand_over_settings(settings: AppConfig) -> bool {
-    let request = Request::Settings(settings);
-    pipe::ask(pipe_name(), &request, Duration::from_secs(2)).is_ok_and(|answer| answer.ok)
+/// Gives the recorder something while the window closes. It also does what takes
+/// longer than this waits.
+pub fn hand_over(request: &Request) -> bool {
+    pipe::ask(pipe_name(), request, Duration::from_secs(2)).is_ok_and(|answer| answer.ok)
 }
 
 /// The recorder's state, or `None` if it does not answer within a second.
@@ -183,6 +198,17 @@ mod tests {
         assert!(serde_json::from_str::<Request>(r#"{"cmd":"NotYetInvented"}"#).is_err());
         let there_and_back = json(&Request::Clip { id: 4, change: ClipChange::Title("a".into()) });
         assert_eq!(json(&serde_json::from_str(&there_and_back).unwrap()), there_and_back);
+        // From a window that was open during an update.
+        let old = r#"{"cmd":"AddEdited","payload":{"path":"a","source_id":1,"title":""}}"#;
+        assert!(matches!(serde_json::from_str(old).unwrap(), Request::AddEdited { used, .. } if used.is_empty()));
+    }
+
+    #[test]
+    fn every_windows_session_has_a_pipe_of_its_own() {
+        let name = pipe_name();
+        let session = name.strip_prefix(r"\\.\pipe\RewarpCaptureDaemonPipe-").unwrap();
+        // Programs of a person never run in 0.
+        assert!(session.parse::<u32>().is_ok_and(|session| session > 0), "{name}");
     }
 
     #[test]

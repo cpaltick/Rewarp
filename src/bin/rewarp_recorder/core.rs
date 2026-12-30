@@ -26,6 +26,7 @@ use rewarp::{audio::gate, log};
 use super::hardware::{effective_config, replay_budget};
 use super::lifecycle::Background;
 use super::recording::{left_folder, unfinished};
+use super::requests::Room;
 use super::saving::KEEP_FOOTAGE_SECS;
 use settings_file::SettingsFile;
 
@@ -118,6 +119,7 @@ pub(super) struct DaemonCore {
     /// No file could be opened, so other connections would not see the clips.
     pub(super) library_in_memory: bool,
     pub(super) clips_dirty: bool,
+    pub(super) room: Room,
     clips: Vec<ClipRecord>,
     trashed_clips: Vec<ClipRecord>,
     clips_rev: u64,
@@ -221,6 +223,7 @@ impl DaemonCore {
             library_was_lost: false,
             library_in_memory: false,
             clips_dirty: true,
+            room: Room::default(),
             clips: Vec::new(),
             trashed_clips: Vec::new(),
             // Far above any version a recorder before this one gave out.
@@ -287,19 +290,22 @@ impl DaemonCore {
     /// Uses another clips folder from now on. Settings are not saved yet.
     pub(super) fn use_clips_folder(&mut self, folder: String) {
         let old = std::mem::replace(&mut self.config.library.folder, folder);
-        self.clips_folder_left(&old);
+        if old != self.config.library.folder {
+            self.room.leave_folder();
+            // The size of the old folder says nothing about this one.
+            self.clips_dirty = true;
+            self.clips_folder_left(&old);
+        }
     }
 
     /// A recording may still be on its way in the folder used until now. Looked
     /// for elsewhere, as its drive may take a while to answer.
-    pub(super) fn clips_folder_left(&self, old: &str) {
-        if old != self.config.library.folder {
-            let (work, data_dir, old) = (self.background.begin(), self.data_dir.clone(), PathBuf::from(old));
-            std::thread::spawn(move || {
-                let _work = work;
-                left_folder(&data_dir, &old);
-            });
-        }
+    fn clips_folder_left(&self, old: &str) {
+        let (work, data_dir, old) = (self.background.begin(), self.data_dir.clone(), PathBuf::from(old));
+        std::thread::spawn(move || {
+            let _work = work;
+            left_folder(&data_dir, &old);
+        });
     }
 
     pub(super) fn unfinished_recordings(&self) -> Vec<PathBuf> {

@@ -124,7 +124,7 @@ fn clip_buttons(
     edit.clicked().then_some(Action::Edit)
 }
 
-/// Delete, and with unsaved edits what to do with them. From right to left.
+/// Delete, and with edits what to do with them. From right to left.
 fn edit_buttons(
     ui: &mut Ui,
     state: &mut RewarpUiState,
@@ -139,14 +139,14 @@ fn edit_buttons(
     let mut chosen = delete.clicked().then_some(Action::Delete);
 
     let fade = Id::new(("viewer_edit_buttons", f.clip.id));
-    let shown = f.ctx.animate_bool_with_time(fade, f.has_unsaved_edits, 0.14);
+    let shown = f.ctx.animate_bool_with_time(fade, f.has_edits, 0.14);
     if shown <= 0.0 {
         return chosen;
     }
     ui.multiply_opacity(shown);
     ui.add_space(16.0);
     // Barely visible buttons must not take a click meant for something else.
-    let live = f.has_unsaved_edits && shown >= 0.5;
+    let live = f.has_edits && shown >= 0.5;
     if ui.add(Button::accent(tr_ui("Save as new clip"))).clicked() && live {
         chosen = Some(Action::Save { overwrite: false });
     }
@@ -157,7 +157,7 @@ fn edit_buttons(
         Step::Icons => Button::ghost("").icon(icons::RESTORE),
         _ => Button::ghost(tr_ui("Reset")),
     };
-    if ui.add(reset).on_hover_text(tr_ui("Undo all changes")).clicked() && f.has_unsaved_edits {
+    if ui.add(reset).on_hover_text(tr_ui("Undo all changes")).clicked() && f.has_edits {
         save::reset(state, f, l);
     }
     chosen

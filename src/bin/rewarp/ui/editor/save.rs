@@ -8,9 +8,10 @@ use std::sync::Arc;
 
 use egui::Id;
 use rewarp::editor::render::{render as render_video, Options, CANCELLED};
+use rewarp::editor::Project;
 use rewarp::ipc::Request;
 use rewarp::config::{LibrarySettings, VideoCodec};
-use rewarp::library::Layout;
+use rewarp::library::{is_inside, ClipRecord, Layout};
 use rewarp::ui_kit::{ConfirmDialog, DialogOutcome};
 
 use super::Editor;
@@ -152,15 +153,27 @@ fn out_path(source: &Path, clips_folder: &Path, layout: Layout) -> PathBuf {
     source.with_file_name(name)
 }
 
-fn start(ctx: &egui::Context, e: &Editor, library: &LibrarySettings) -> SaveJob {
+/// The clips an edit is made of. Of a sound that was taken off its video, and of
+/// a video that came from the PC, only the file is known.
+fn used(project: &Project, clips: &[ClipRecord]) -> Vec<i64> {
+    let videos = project.media.iter().filter(|media| media.clip.is_none()).map(|media| &media.path);
+    let files: Vec<_> = project.music.iter().map(|sound| &sound.path).chain(videos).collect();
+    // The same file can be written in several ways.
+    let by_file = |clip: &&ClipRecord| files.iter().any(|file| is_inside(Path::new(&clip.file), Path::new(file)));
+    let known = project.media.iter().filter_map(|media| media.clip);
+    known.chain(clips.iter().filter(by_file).map(|clip| clip.id)).collect()
+}
+
+fn start(ctx: &egui::Context, e: &Editor, library: &LibrarySettings, clips: &[ClipRecord]) -> SaveJob {
     let (progress, cancel) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)));
     let (tx, rx) = mpsc::channel();
     let out = out_path(Path::new(&e.clip.file), Path::new(&library.folder), library.layout());
     // Empty means: named by its game, shown as "Untitled".
     let title = e.name.trim().to_owned();
     let job = SaveJob { progress: progress.clone(), cancel: cancel.clone(), rx, out: out.clone() };
-    let add = Request::AddEdited { path: out.to_string_lossy().into_owned(), source_id: e.clip.id, title };
     let (project, ctx) = (e.h.now().clone(), ctx.clone());
+    let used = used(&project, clips);
+    let add = Request::AddEdited { path: out.to_string_lossy().into_owned(), source_id: e.clip.id, title, used };
     // The same format as the clip, so it plays wherever that does. Very wide
     // pictures do not fit into H.264.
     let (w, h) = project.canvas();
@@ -192,13 +205,26 @@ pub(super) fn save(ctx: &egui::Context, e: &mut Editor, state: &mut RewarpUiStat
         return;
     }
     e.preview.pause();
-    state.editor_save = Some(start(ctx, e, &state.snapshot.config.library));
+    state.editor_save = Some(start(ctx, e, &state.snapshot.config.library, &state.snapshot.library.clips));
     state.banner = None;
 }
 
 #[cfg(test)]
 mod tests {
+    use rewarp::editor::Media;
+
     use super::*;
+    use crate::ui::viewer::tests::clip;
+
+    #[test]
+    fn a_file_counts_as_the_clip_it_belongs_to() {
+        let clips = [1, 2, 3, 4].map(|id| ClipRecord { file: format!(r"C:\Clips\{id}.mp4"), ..clip(id) });
+        let video = |file: &str| Media::picture(file.into(), "a".into(), 320, 180);
+        let mut project = Project::new(Media { clip: Some(1), ..video(r"C:\Clips\1.mp4") });
+        project.add_music(r"C:\Clips\3.mp4".into(), "b".into(), 5.0, 0.0);
+        project.media.push(video("c:/clips/4.mp4"));
+        assert_eq!(used(&project, &clips), [1, 3, 4]);
+    }
 
     #[test]
     fn videos_of_pictures_do_not_go_among_the_screenshots() {

@@ -14,7 +14,8 @@ use rewarp::recorder::{
 
 use crate::core::{hold, Bookmark, Core, TICKS_PER_SEC};
 use crate::lifecycle::{catching, go_on_in_background, stopped};
-use crate::saving::{enforce_quota, move_in, write_part, ClipJob, Kind, Written};
+use crate::requests::make_room;
+use crate::saving::{move_in, write_part, ClipJob, Kind, Written};
 
 use super::Stopped;
 
@@ -82,7 +83,7 @@ fn save_spool(
         match move_in(core, &job, spool, ready, details.started_unix) {
             Ok(clip) => {
                 remove_spool(spool);
-                enforce_quota(core, clip.id.as_slice());
+                make_room(core, clip.id.as_slice());
                 return Ok(Some(clip));
             }
             Err(e) => log::warn("save", &format!("the recording is saved from its packets: {e}")),
@@ -120,7 +121,7 @@ fn save_spool(
         return Err("it is damaged".into());
     }
     if first.is_some() {
-        enforce_quota(core, &new_clips);
+        make_room(core, &new_clips);
     }
     Ok(first)
 }

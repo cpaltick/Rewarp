@@ -22,6 +22,24 @@ impl AppConfig {
         load(dir, &WARNING)
     }
 
+    /// The settings in `dir` as they are, also those of an older version. Unlike
+    /// loading them this never changes a file. An error means that they cannot be
+    /// read right now.
+    pub(crate) fn look_in(dir: &Path) -> io::Result<Option<Self>> {
+        for files in [TODAY, FORMER] {
+            let mut problems = Vec::new();
+            if let Some((_, settings)) = first_usable(dir, files, &mut problems) {
+                return Ok(Some(settings));
+            }
+            for (name, problem) in problems {
+                if let Problem::Locked(reason) = problem {
+                    return Err(io::Error::other(format!("{name}: {reason}")));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// Whether a warning is waiting for the user.
     pub fn last_load_failed() -> bool {
         WARNING.get().is_some()

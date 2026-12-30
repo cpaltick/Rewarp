@@ -32,7 +32,7 @@ pub(crate) use viewer::compress::{
     saved_options as compress_options, size_now_mb, SIZES as COMPRESS_SIZES,
 };
 pub(crate) use viewer::film::FilmCache;
-pub(crate) use viewer::has_unsaved_edits;
+pub(crate) use viewer::has_unsaved_trim;
 pub(crate) use viewer::full_motion::{sync_window, Cover, FullMotion};
 pub(crate) use viewer::scrub::ScrubView;
 pub(crate) use viewer::swap::ClipSwap;

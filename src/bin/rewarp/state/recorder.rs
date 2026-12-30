@@ -6,12 +6,12 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rewarp::config::{AppConfig, LibrarySettings};
-use rewarp::ipc::{ClipChange, RecorderState, Request, Reply};
+use rewarp::ipc::{ClipChange, RecorderState, Request, Reply, TrimEdit};
 use rewarp::library::{ClipRecord, ExternalClipSource};
 
 use super::{RewarpUiState, Waker};
@@ -36,6 +36,7 @@ impl Outgoing {
             result,
             question: self.question,
             restores: matches!(self.request, Request::Restore { .. }),
+            edit: if let Request::SaveEdit(edit) = &self.request { Some(edit.clone()) } else { None },
             changes_before: self.changes_before,
         }
     }
@@ -46,6 +47,8 @@ pub(super) struct Answer {
     question: bool,
     /// To a request to go back to a backup.
     restores: bool,
+    /// The edit that was to be saved.
+    edit: Option<TrimEdit>,
     /// How many changes were sent up to and including this request. Requests
     /// are handled in order, so a snapshot knows exactly those changes.
     changes_before: u64,
@@ -60,8 +63,29 @@ impl Answer {
     }
 }
 
+/// The requests that wait for their turn.
+struct Queue(Mutex<Receiver<Outgoing>>);
+
+impl Queue {
+    /// The next one, as soon as there is one. `None` at the end.
+    fn next(&self) -> Option<Outgoing> {
+        self.0.lock().ok()?.recv().ok()
+    }
+
+    /// Something long, like an import, keeps all others waiting. At the end the
+    /// window gives them to the recorder by itself: that can do several things at
+    /// once, and finishes them when the window is gone. Returns how many.
+    fn hand_over(&self, give: impl Fn(&Request)) -> usize {
+        // Whoever waits for the next one holds this, and then there is none.
+        let Ok(waiting) = self.0.try_lock() else { return 0 };
+        waiting.try_iter().filter(|outgoing| !outgoing.question).map(|outgoing| give(&outgoing.request)).count()
+    }
+}
+
 pub(super) struct RecorderLink {
     requests: Sender<Outgoing>,
+    /// `None` in tests, which play the recorder.
+    queue: Option<Arc<Queue>>,
     answers: Receiver<Answer>,
     /// Changes sent so far. Compared with `Answer::changes_before` it tells
     /// whether a snapshot is older than something already shown.
@@ -72,6 +96,9 @@ pub(super) struct RecorderLink {
     /// Backups that are being restored, oldest first: the clips folder at the
     /// time each was asked for. Settings wait until they are done.
     restoring: Vec<String>,
+    /// An edit that did not become a file. Without an answer the recorder may
+    /// still be busy with it.
+    not_saved: Option<TrimEdit>,
     last_question_at: f64,
     /// The lists held here cannot be trusted: ask for them, changed or not.
     pub(super) needs_full_lists: bool,
@@ -91,11 +118,13 @@ impl RecorderLink {
     ) -> Self {
         Self {
             requests,
+            queue: None,
             answers,
             changes_sent: Cell::new(0),
             questions_open: Cell::new(0),
             changes_open: Cell::new(0),
             restoring: Vec::new(),
+            not_saved: None,
             last_question_at: f64::NEG_INFINITY,
             needs_full_lists: first_answer.is_none(),
             last_auto_close: first_answer.map(|s| s.news.close_window),
@@ -109,10 +138,12 @@ impl RecorderLink {
     fn connect(first_answer: Option<&RecorderState>, waker: Waker, start_recorder: fn()) -> Self {
         let (request_tx, request_rx) = channel::<Outgoing>();
         let (answer_tx, answer_rx) = channel();
+        let queue = Arc::new(Queue(Mutex::new(request_rx)));
+        let waiting = queue.clone();
         // At the start it may not run yet.
         let mut silent = first_answer.is_none();
         thread::spawn(move || {
-            for outgoing in request_rx {
+            while let Some(outgoing) = waiting.next() {
                 let result = rewarp::ipc::send_request(&outgoing.request);
                 let was_silent = std::mem::replace(&mut silent, result.is_err());
                 if let (Err(e), false) = (&result, was_silent) {
@@ -128,12 +159,7 @@ impl RecorderLink {
                 }
             }
         });
-        Self::new(
-            request_tx,
-            answer_rx,
-            first_answer,
-            start_recorder,
-        )
+        Self { queue: Some(queue), ..Self::new(request_tx, answer_rx, first_answer, start_recorder) }
     }
 
     fn send(&self, request: Request) {
@@ -232,6 +258,9 @@ impl RewarpUiState {
         changed |= self.take_game_icons();
         changed |= self.take_bulk_export(now_secs);
         changed |= self.take_answers(now_secs);
+        self.take_edited_copy(now_secs);
+        self.take_compressed(now_secs);
+        self.open_unsaved_edit(ctx, now_secs);
         if changed {
             ctx.request_repaint();
         }
@@ -240,8 +269,6 @@ impl RewarpUiState {
         self.restart_lost_recorder(now_secs);
         self.send_settled_settings(ctx, now_secs);
         self.poll_updates();
-        self.take_edited_copy(now_secs);
-        self.take_compressed(now_secs);
         self.ask_for_news(ctx, now_secs);
     }
 
@@ -251,17 +278,6 @@ impl RewarpUiState {
 
     /// Shows the change at once, then sends it. The time is not needed.
     pub fn dispatch_ipc(&mut self, req: Request, _now_secs: f64) {
-        // Waiting settings still hold the old clips folder. Sent afterwards
-        // they would undo the new one, so they go first.
-        if matches!(req, Request::MoveLibrary { .. }) {
-            if let Some(config) = self.link.unsent.take() {
-                self.show_and_send(Request::Settings(config));
-            }
-        }
-        self.show_and_send(req);
-    }
-
-    fn show_and_send(&mut self, req: Request) {
         let req = match req {
             // They do not know yet what the backup brings, and would undo it.
             Request::Settings(config) if !self.recorder.restoring.is_empty() => {
@@ -312,10 +328,24 @@ impl RewarpUiState {
         while self.recorder.changes_open.get() > 0 {
             let left = end.saturating_duration_since(Instant::now());
             let Some(answer) = self.recorder.wait_for_answer(left) else {
-                rewarp::log::warn("ui", "closed before the recorder had answered everything");
+                let give = |request: &Request| {
+                    rewarp::ipc::hand_over(request);
+                };
+                let given = self.recorder.queue.as_ref().map_or(0, |queue| queue.hand_over(give));
+                rewarp::log::warn("ui", &format!("closed before everything was answered; {given} changes handed over"));
                 return;
             };
             self.take_answer(answer, 0.0);
+        }
+    }
+
+    /// What the recorder is told at the very end. While it is restoring a backup
+    /// it has newer settings than the window.
+    pub fn last_words(&self, config: &AppConfig) -> Request {
+        if self.recorder.restoring.is_empty() {
+            Request::Settings(config.clone())
+        } else {
+            Request::Window(config.window.clone())
         }
     }
 
@@ -366,7 +396,12 @@ impl RewarpUiState {
                 self.bump_clips_rev();
             }
             Request::Clips { ids, change } => self.show_many(ids, change),
-            // Every later change of the settings carries the folder along.
+            Request::Limit { gb, delete_oldest, .. } => {
+                let waiting = self.link.unsent.as_mut();
+                for config in std::iter::once(&mut self.snapshot.config).chain(waiting) {
+                    (config.library.limit_gb, config.library.delete_oldest) = (*gb, *delete_oldest);
+                }
+            }
             Request::MoveLibrary { to } => {
                 self.snapshot.config.library.folder.clone_from(to);
                 if let Some(waiting) = &mut self.link.unsent {
@@ -472,6 +507,7 @@ impl RewarpUiState {
     }
 
     pub(super) fn take_over_snapshot(&mut self, mut new: RecorderState) {
+        self.link.counted_folder.clone_from(&new.config.library.folder);
         let held = &mut self.snapshot;
         if new.library.omitted {
             // A restarted recorder counts its revisions anew, so "nothing
@@ -546,6 +582,19 @@ impl RewarpUiState {
         any
     }
 
+    pub(super) fn open_again(&mut self, edit: TrimEdit) {
+        self.recorder.not_saved = Some(edit);
+    }
+
+    /// The clip opens again as it was edited, unless something else was begun.
+    fn open_unsaved_edit(&mut self, ctx: &egui::Context, now_secs: f64) {
+        let Some(edit) = self.recorder.not_saved.take() else { return };
+        let busy = self.viewer.clip.is_some() || self.editor.is_some() || self.photo.is_some();
+        let Some(clip) = self.any_clip(edit.id).filter(|_| !busy).cloned() else { return };
+        self.open_clip_modal_with_ctx(ctx, &clip, now_secs);
+        self.show_edit(edit);
+    }
+
     fn take_answer(&mut self, answer: Answer, now_secs: f64) {
         self.link.up = answer.result.is_ok();
         if answer.restores && !self.recorder.restoring.is_empty() {
@@ -563,6 +612,7 @@ impl RewarpUiState {
             // The change is already on screen but did not happen. The recorder
             // sees no news in that, so ask for its lists explicitly.
             self.recorder.needs_full_lists = true;
+            self.keep_trim(answer.edit);
         }
         if let Some(snapshot) = response.state {
             // An older snapshot would undo what is already shown.
@@ -674,5 +724,38 @@ impl RewarpUiState {
             });
         }
         ctx.request_repaint_after(Duration::from_millis(pace.repaint_ms));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outgoing(request: Request) -> Outgoing {
+        Outgoing { question: request.is_question(), request, changes_before: 0 }
+    }
+
+    #[test]
+    fn what_waits_behind_something_long_is_handed_over_once() {
+        let (requests, waiting) = channel();
+        let queue = Arc::new(Queue(Mutex::new(waiting)));
+        let limit = Request::Limit { gb: 20, delete_oldest: true, agreed: vec![1] };
+        for request in [Request::BackUp, limit, Request::State, Request::Microphone(true)] {
+            requests.send(outgoing(request)).unwrap();
+        }
+        // The thread is busy with this one, for a long time.
+        assert!(matches!(queue.next().unwrap().request, Request::BackUp));
+        let given = std::cell::RefCell::new(Vec::new());
+        let give = |request: &Request| given.borrow_mut().push(serde_json::to_string(request).unwrap());
+        assert_eq!((queue.hand_over(give), queue.hand_over(give)), (2, 0));
+        let given = given.into_inner();
+        assert!(given[0].contains("Limit") && given[1].contains("Microphone"), "{given:?}");
+
+        // The thread waits for the next one: nothing is left, and nobody waits.
+        let thread = { let queue = queue.clone(); thread::spawn(move || queue.next().is_none()) };
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(queue.hand_over(|_| panic!("there is nothing")), 0);
+        drop(requests);
+        assert!(thread.join().unwrap());
     }
 }

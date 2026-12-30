@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// A clip that may be deleted to make room.
+pub struct Deletable {
+    pub id: i64,
+    file: PathBuf,
+    in_trash: bool,
+    /// The size of its file.
+    pub bytes: u64,
+}
+
 impl ClipLibrary {
     pub fn soft_delete_clip(&self, id: i64, now_unix: i64) -> Result<(), String> {
         self.change("UPDATE clips SET deleted_at_unix = ?1 WHERE id = ?2", [now_unix, id])
@@ -11,9 +20,10 @@ impl ClipLibrary {
         self.change("UPDATE clips SET deleted_at_unix = NULL WHERE id = ?1", [id])
     }
 
-    /// Clips in the Trash, most recently deleted first.
+    /// Clips in the Trash, most recently deleted first. Of those deleted at once
+    /// the newest is first, which is the reverse of [`Self::look_for_room`].
     pub fn list_deleted_clips(&self) -> Result<Vec<ClipRecord>, String> {
-        self.clips("WHERE deleted_at_unix IS NOT NULL ORDER BY deleted_at_unix DESC, id DESC", [])
+        self.clips("WHERE deleted_at_unix IS NOT NULL ORDER BY deleted_at_unix DESC, created_at_unix DESC, id DESC", [])
     }
 
     /// Runs many small changes as one, which is much quicker. If some of them
@@ -66,49 +76,41 @@ impl ClipLibrary {
         Ok(purged)
     }
 
-    /// What the size limit may delete, in order: the Trash first, then the
-    /// oldest clips. Never a favourite.
-    pub(super) fn quota_candidates(&self) -> Result<Vec<ClipRecord>, String> {
-        self.clips(
-            "WHERE favorite = 0 ORDER BY deleted_at_unix IS NULL, deleted_at_unix ASC, created_at_unix ASC, id ASC",
-            [],
-        )
-    }
-
     /// See [`counted_bytes`].
     pub fn used_bytes(&self, root: &Path) -> u64 {
         self.clips("", []).map_or(0, |clips| counted_bytes(root, clips.iter()))
     }
 
-    /// Deletes clips until they fit into `max_bytes`; never those called
-    /// `keep`, nor anything outside the clips folder. Counts like
-    /// [`counted_bytes`], but by the files as they are now.
-    pub fn enforce_quota(&self, root: &Path, max_bytes: u64, on: bool, keep: &[i64]) -> Result<usize, String> {
-        if !on || max_bytes == 0 {
-            return Ok(0);
-        }
-        let in_folder = |clip: &ClipRecord| is_inside(root, Path::new(&clip.file));
-        let size_of = |clip: &ClipRecord| fs::metadata(&clip.file).map_or(0, |m| m.len());
-        let mut used: u64 = self.clips("", [])?.iter().filter(|c| in_folder(c)).map(size_of).sum();
-        if used <= max_bytes {
-            return Ok(0);
-        }
-        let mut removed = 0;
-        for clip in self.quota_candidates()? {
-            if used <= max_bytes {
-                break;
-            }
-            if keep.contains(&clip.id) || !in_folder(&clip) {
-                continue;
-            }
-            let size = size_of(&clip);
-            if remove_files(&clip) {
-                let _ = self.forget(clip.id);
-                used = used.saturating_sub(size);
-                removed += 1;
+    /// Counts like [`counted_bytes`], but by the files as they are now. Also
+    /// gives the clips that may be deleted to make room, in this order: those in
+    /// the Trash, then the oldest. Never a favourite, nor one called `keep`.
+    pub fn look_for_room(&self, root: &Path, keep: &[i64]) -> Result<(u64, Vec<Deletable>), String> {
+        let trashed: HashSet<i64> = self.list_deleted_clips()?.iter().map(|clip| clip.id).collect();
+        let (mut used, mut deletable) = (0, Vec::new());
+        for clip in self.clips("ORDER BY deleted_at_unix IS NULL, deleted_at_unix, created_at_unix, id", [])? {
+            let file = PathBuf::from(clip.file);
+            let bytes = if is_inside(root, &file) { fs::metadata(&file).map_or(0, |m| m.len()) } else { 0 };
+            used += bytes;
+            if bytes > 0 && !clip.favorite && !keep.contains(&clip.id) {
+                deletable.push(Deletable { id: clip.id, file, in_trash: trashed.contains(&clip.id), bytes });
             }
         }
-        Ok(removed)
+        Ok((used, deletable))
+    }
+
+    /// Deletes one of them, unless it was edited, became a favourite or came out of
+    /// the Trash since. True when its file is gone.
+    pub fn delete_for_room(&self, root: &Path, found: &Deletable) -> Result<bool, String> {
+        let unchanged = "WHERE id = ?1 AND favorite = 0 AND (deleted_at_unix IS NOT NULL) = ?2";
+        let Some(clip) = self.clips(unchanged, params![found.id, found.in_trash])?.pop() else {
+            return Ok(!found.file.exists());
+        };
+        let file = Path::new(&clip.file);
+        if file != found.file || is_away(root, file) || !remove_files(&clip) {
+            return Ok(false);
+        }
+        let _ = self.forget(clip.id);
+        Ok(true)
     }
 }
 
@@ -166,6 +168,65 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         assert_eq!(library.purge_expired_deletes(&root, 1000, 10), Ok(1));
         assert!(library.list_deleted_clips().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_trash_goes_first_and_then_the_oldest() {
+        let dir = TestDir::new("trash_order");
+        let root = dir.join("clips");
+        let names = ["new.mp4", "old.mp4", "star.mp4", "kept.mp4", "thrown.mp4", "earlier.mp4", "gone.mp4", "older.mp4"];
+        let (library, ids) = library_with(&root, &dir.join("clips.db"), &names);
+        library.change("UPDATE clips SET created_at_unix = 9 WHERE id = ?1", [ids[0]]).unwrap();
+        library.toggle_favorite(ids[2]).unwrap();
+        library.soft_delete_clip(ids[4], 20).unwrap();
+        library.soft_delete_clip(ids[5], 10).unwrap();
+        // At the same time as one that was recorded earlier.
+        library.soft_delete_clip(ids[7], 20).unwrap();
+        library.change("UPDATE clips SET created_at_unix = 0 WHERE id = ?1", [ids[7]]).unwrap();
+        fs::remove_file(root.join("gone.mp4")).unwrap();
+        let (used, found) = library.look_for_room(&root, &[ids[3]]).unwrap();
+        assert_eq!(used, 7 * "clip".len() as u64, "favourites and the Trash count too");
+        let order: Vec<_> = found.iter().map(|clip| (clip.id, clip.in_trash, clip.bytes)).collect();
+        let trashed = [(ids[5], true, 4), (ids[7], true, 4), (ids[4], true, 4)];
+        assert_eq!(order, [trashed.as_slice(), &[(ids[1], false, 4), (ids[0], false, 4)]].concat());
+        // The question about the limit goes through the lists the other way round.
+        let shown = [library.list_active_clips().unwrap(), library.list_deleted_clips().unwrap()].concat();
+        let shown = shown.iter().rev().map(|clip| clip.id).filter(|id| found.iter().any(|clip| clip.id == *id));
+        assert_eq!(shown.collect::<Vec<_>>(), order.iter().map(|clip| clip.0).collect::<Vec<_>>());
+        for clip in &found {
+            assert_eq!(library.delete_for_room(&root, clip), Ok(true));
+        }
+        assert_eq!(library.clips("", []).unwrap().len(), 3);
+        assert!(root.join("star.mp4").exists() && root.join("kept.mp4").exists() && !root.join("old.mp4").exists());
+    }
+
+    #[test]
+    fn what_changed_since_it_was_found_stays() {
+        let dir = TestDir::new("trash_changed");
+        let (root, elsewhere) = (dir.join("clips"), dir.join("unplugged"));
+        let names = ["starred.mp4", "restored.mp4", "thrown.mp4", "deleted.mp4", "last.mp4", "edited.mkv"];
+        let (library, ids) = library_with(&root, &dir.join("clips.db"), &names);
+        library.soft_delete_clip(ids[1], 1).unwrap();
+        let (_, found) = library.look_for_room(&root, &[]).unwrap();
+        let delete = |id: i64| library.delete_for_room(&root, found.iter().find(|clip| clip.id == id).unwrap());
+        library.toggle_favorite(ids[0]).unwrap();
+        library.undo_delete_clip(ids[1]).unwrap();
+        library.soft_delete_clip(ids[2], 2).unwrap();
+        assert_eq!([ids[0], ids[1], ids[2]].map(delete), [Ok(false), Ok(false), Ok(false)]);
+        // An edited MKV is an MP4.
+        fs::rename(root.join("edited.mkv"), root.join("edited.mp4")).unwrap();
+        let edited = root.join("edited.mp4").to_string_lossy().into_owned();
+        library.change("UPDATE clips SET file_path = ?1 WHERE id = ?2", params![edited, ids[5]]).unwrap();
+        assert!(delete(ids[5]) == Ok(false) && root.join("edited.mp4").exists());
+        // By somebody else: it takes no room any more.
+        library.soft_delete_clip(ids[3], 2).unwrap();
+        library.delete_forever(ids[3], &root).unwrap();
+        assert_eq!(delete(ids[3]), Ok(true));
+        // Its drive is gone, not the clip.
+        fs::rename(&root, &elsewhere).unwrap();
+        assert_eq!(delete(ids[4]), Ok(false));
+        assert!(library.get_by_id(ids[4]).unwrap().is_some());
+        assert_eq!(library.look_for_room(&root, &[]).map(|(used, found)| (used, found.len())), Ok((0, 0)));
     }
 
     #[test]

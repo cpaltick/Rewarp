@@ -60,14 +60,6 @@ fn sound(n: i64) -> EncodedPacket {
     }
 }
 
-/// The queue holds 512, so a test that pushes more has to give the writer time.
-pub(super) fn push_patiently(spooler: &RecordingSpooler, packet: EncodedPacket) {
-    if packet.pts_100ns / FRAME % 100 == 99 {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    spooler.push(packet);
-}
-
 fn new_spool(dir: &TestDir) -> PathBuf {
     spool_dir(&dir).join(".recording_1700000000_1.spool")
 }
@@ -428,11 +420,11 @@ fn a_format_change_makes_two_parts() {
     let dir = TestDir::new("format-change");
     let spooler = RecordingSpooler::start(new_spool(&dir), &meta()).unwrap();
     for n in 0..125 {
-        push_patiently(&spooler, frame(n, n == 0, 300));
+        spooler.push_patiently(frame(n, n == 0, 300));
     }
     spooler.begin_stream(HD);
     for n in 125..315 {
-        push_patiently(&spooler, frame(n, n == 125, 9_000));
+        spooler.push_patiently(frame(n, n == 125, 9_000));
     }
     let parts = read(&spooler.finish());
     let sizes: Vec<_> = parts

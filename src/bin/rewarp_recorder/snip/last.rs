@@ -30,6 +30,17 @@ pub(super) fn keep(chosen: Chosen) {
     }
 }
 
+/// Tests that choose something take turns, as they all share what was chosen last. Each begins
+/// with a photo of an area.
+#[cfg(test)]
+pub(super) fn turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    // One that failed does not hold up the others.
+    let turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    keep((Take::Photo, Shape::Area));
+    turn
+}
+
 fn read(file: &Path) -> Option<Chosen> {
     serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
 }

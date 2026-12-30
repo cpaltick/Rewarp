@@ -75,6 +75,7 @@ fn back_closes_or_asks_first() {
     assert_eq!(v.open_id(), Some(2));
     assert_eq!(v.state.viewer.ask_discard, Some(Leaving::Clip));
     let mut v = Viewer::new();
+    v.state.viewer.muted_tracks = vec![0];
     v.click(back);
     assert_eq!(v.open_id(), None);
 }
@@ -83,6 +84,8 @@ fn back_closes_or_asks_first() {
 fn the_window_asks_before_it_closes_with_an_unsaved_trim() {
     let mut v = Viewer::new();
     assert!(v.closes_with_the_window(), "nothing was changed");
+    v.state.viewer.muted_tracks = vec![0];
+    assert!(v.closes_with_the_window(), "only watched without a sound");
     v.trim();
     assert!(!v.closes_with_the_window());
     v.click(v.find("Keep editing").expect("the question"));

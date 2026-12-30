@@ -225,8 +225,13 @@ impl RewarpUiState {
     ) -> Self {
         let (reveal_tx, reveal_rx) = channel();
         Self {
+            link: Link {
+                up: answered,
+                answered,
+                counted_folder: snapshot.config.library.folder.clone(),
+                ..Default::default()
+            },
             snapshot,
-            link: Link { up: answered, answered, ..Default::default() },
             clips_rev: 1,
 
             frame: Default::default(),

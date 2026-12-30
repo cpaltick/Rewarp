@@ -16,7 +16,7 @@ pub(super) mod deleting;
 mod selection;
 pub(in crate::ui) mod projects;
 pub(in crate::ui) mod screenshots;
-pub(in crate::ui) use library::{open_clip_menu, render_clip_menu as show_clip_menu};
+pub(in crate::ui) use library::{copy_clip, open_clip_menu, render_clip_menu as show_clip_menu};
 pub(crate) mod settings;
 mod setup;
 mod shell;
@@ -130,6 +130,8 @@ pub struct PagesState {
     pub deleting: Option<deleting::Asking>,
     /// Another order for the clips on the disk, waiting for a yes.
     pub new_layout: Option<rewarp::library::Layout>,
+    /// Another storage limit, until the slider is let go or for a yes.
+    pub new_limit: Option<settings::NewLimit>,
     pub projects: projects::Projects,
     pub screenshots: screenshots::Screenshots,
     /// Backups page of the settings.

@@ -61,24 +61,22 @@ fn release_file(state: &mut RewarpUiState, clip: &ClipRecord) {
 }
 
 pub(super) fn copy(state: &mut RewarpUiState, f: &ViewerFrame, l: &ModalLayout) {
-    let text = if f.has_unsaved_edits {
-        let tracks = track_count(state, l);
-        let job = CopyJob {
-            clip_id: f.clip.id,
-            src: f.clip.file.clone().into(),
-            dir: std::env::temp_dir(),
-            unix_secs: rewarp::win_ffi::unix_now_secs(),
-            range: (state.viewer.trim.from, state.viewer.trim.to),
-            muted: state.effective_muted_tracks(tracks),
-            volumes: state.active_stem_gains_vec(tracks),
-        };
-        let ctx = f.ctx.clone();
-        state.waiting.copy = Some(job.start(move || ctx.request_repaint()));
-        "Copying your edited clip..."
-    } else if rewarp::win_ffi::copy_file_to_clipboard(&f.clip.file) {
-        "Copied video file to clipboard"
-    } else {
-        "Failed to copy video to clipboard"
+    if !f.has_edits {
+        crate::ui::pages::copy_clip(state, f.clip, f.now_secs);
+        return;
+    }
+    let tracks = track_count(state, l);
+    let job = CopyJob {
+        clip_id: f.clip.id,
+        src: f.clip.file.clone().into(),
+        dir: std::env::temp_dir(),
+        unix_secs: rewarp::win_ffi::unix_now_secs(),
+        range: state.viewer.trim.range(),
+        muted: state.effective_muted_tracks(tracks),
+        volumes: state.active_stem_gains_vec(tracks),
     };
-    state.banner = Some((text.to_owned(), f.now_secs));
+    let trim = if f.is_trimmed(state) { state.hand_out_trim() } else { None };
+    let ctx = f.ctx.clone();
+    state.waiting.copy = Some((job.start(move || ctx.request_repaint()), trim));
+    state.banner = Some(("Copying your edited clip...".to_owned(), f.now_secs));
 }

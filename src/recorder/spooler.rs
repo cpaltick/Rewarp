@@ -142,6 +142,16 @@ impl RecordingSpooler {
         }
     }
 
+    /// Waits for room, as tests bring hours at once.
+    #[cfg(test)]
+    pub(crate) fn push_patiently(&self, pkt: EncodedPacket) {
+        let Some(queue) = &self.queue else { return };
+        while !self.format_is_told(queue) {
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let _ = queue.send(Item::Packet(pkt));
+    }
+
     fn count_lost(&self) {
         let lost = self.lost.fetch_add(1, Ordering::Relaxed) + 1;
         if lost == 1 || lost.is_multiple_of(WARN_EVERY) {

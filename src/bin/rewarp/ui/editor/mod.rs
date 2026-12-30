@@ -602,15 +602,24 @@ pub(crate) fn open(ctx: &egui::Context, state: &mut RewarpUiState, clip: &ClipRe
 /// the sounds that were switched off.
 pub(crate) fn go_on_with(ctx: &egui::Context, state: &mut RewarpUiState, clip: &ClipRecord) {
     let media = media_of(clip, &clip_name(clip));
-    let kept = (f64::from(state.viewer.trim.from), f64::from(state.viewer.trim.to));
-    let mut project = Project::of_stretches(vec![(media.clone(), vec![kept])]).unwrap_or_else(|| Project::new(media));
-    if let Some(part) = project.parts.first_mut() {
-        state.viewer.muted_tracks.iter().for_each(|track| part.set_sound(*track, Some(0.0)));
-    }
+    let kept = vec![kept_in_viewer(state)];
+    let mut project = Project::of_stretches(vec![(media.clone(), kept)]).unwrap_or_else(|| Project::new(media));
+    mute_as_in_viewer(state, &mut project);
     let mut e = Editor::of(ctx, clip, project);
     // That is work already.
     e.saved_rev = 0;
     show(state, e);
+}
+
+fn kept_in_viewer(state: &RewarpUiState) -> (f64, f64) {
+    let (from, to) = state.viewer.trim.range();
+    (f64::from(from), f64::from(to))
+}
+
+fn mute_as_in_viewer(state: &RewarpUiState, project: &mut Project) {
+    for part in &mut project.parts {
+        state.viewer.muted_tracks.iter().for_each(|track| part.set_sound(*track, Some(0.0)));
+    }
 }
 
 /// What is on the timeline.
@@ -664,20 +673,29 @@ pub(crate) fn can_be_montage<'a>(clips: impl IntoIterator<Item = &'a ClipRecord>
 }
 
 /// A new project with the best moments of these clips one after another, the
-/// oldest first. A clip without marked kills goes in whole.
+/// oldest first. A clip without marked kills goes in whole, the one in the
+/// viewer as it was trimmed there.
 pub(crate) fn start_montage(ctx: &egui::Context, state: &mut RewarpUiState, mut clips: Vec<ClipRecord>) {
     clips.retain(|c| std::path::Path::new(&c.file).exists());
     clips.sort_by_key(|c| (c.made_at, c.id));
+    let viewed = state.viewer.clip.is_some();
+    let (from, to) = if viewed { kept_in_viewer(state) } else { (0.0, f64::INFINITY) };
     let stretches = |c: &ClipRecord| {
         let best = rewarp::auto_clip::montage::best_stretches(&c.marks, f64::from(c.secs));
-        if best.is_empty() { vec![(0.0, f64::INFINITY)] } else { best }
+        let kept = best.into_iter().map(|(a, b)| (a.max(from), b.min(to)));
+        // Less of a moment shows nothing of it.
+        let kept: Vec<_> = kept.filter(|(a, b)| b - a >= 1.0).collect();
+        if kept.is_empty() { vec![(from, to)] } else { kept }
     };
     let videos = clips.iter().map(|c| (media_of(c, &clip_name(c)), stretches(c))).collect();
-    let (Some(first), Some(project)) = (clips.first(), Project::of_stretches(videos)) else {
+    let (Some(first), Some(mut project)) = (clips.first(), Project::of_stretches(videos)) else {
         let now = ctx.input(|i| i.time);
         state.banner = Some((crate::ui::tr_ui("The files of these clips could not be found").to_owned(), now));
         return;
     };
+    if viewed {
+        mute_as_in_viewer(state, &mut project);
+    }
     let mut e = Editor::open(ctx, drafts::new_id(), first, crate::ui::tr_ui("Montage").to_owned(), project, None);
     // So that it is among the projects even if nothing is changed.
     e.saved_rev = 0;

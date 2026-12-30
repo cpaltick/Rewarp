@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use rewarp::ipc::TrimEdit;
 use rewarp::library::ClipRecord;
 use rewarp::remuxer::ClipEditSpec;
 use rewarp::transcoder::CompressOptions;
@@ -184,7 +185,7 @@ impl RewarpUiState {
         if self.uploads.asked_for() > 0 {
             return Some("Waits until your upload is finished.");
         }
-        if crate::ui::has_unsaved_edits(self) {
+        if crate::ui::has_unsaved_trim(self) {
             return Some("Waits until the open clip is saved or closed.");
         }
         let changed = self.photo.as_ref().is_some_and(|photo| photo.is_changed());
@@ -213,16 +214,47 @@ impl RewarpUiState {
     }
 
     pub(super) fn take_edited_copy(&mut self, now_secs: f64) {
-        let Some(result) = self.waiting.copy.as_ref().and_then(finished) else {
+        let Some(result) = self.waiting.copy.as_ref().and_then(|(rx, _)| finished(rx)) else {
             return;
         };
-        self.waiting.copy = None;
+        let trim = self.waiting.copy.take().and_then(|(_, trim)| trim);
         match result {
             Ok(()) => self.show_banner("Edited clip copied", now_secs),
             Err(error) => {
                 rewarp::log::warn("ui", &format!("the edited clip was not copied: {error}"));
+                self.keep_trim(trim);
                 self.show_banner(format!("Nothing was copied: {error}"), now_secs);
             }
+        }
+    }
+
+    /// The trim of the open clip becomes a file, so it is not lost any more.
+    pub fn hand_out_trim(&mut self) -> Option<TrimEdit> {
+        let (start_secs, end_secs) = self.viewer.trim.range();
+        self.viewer.trim.taken = Some((start_secs, end_secs));
+        Some(TrimEdit {
+            id: self.viewer.clip?,
+            start_secs,
+            end_secs,
+            overwrite: false,
+            muted_audio_tracks: self.viewer.muted_tracks.clone(),
+            cut_ranges: Vec::new(),
+            audio_mute_ranges: Vec::new(),
+            track_volumes: Vec::new(),
+        })
+    }
+
+    /// There is no file of it. If the clip was closed in the meantime, it opens
+    /// again.
+    pub(super) fn keep_trim(&mut self, trim: Option<TrimEdit>) {
+        let Some(trim) = trim else { return };
+        if self.viewer.clip != Some(trim.id) {
+            self.open_again(trim);
+        } else if self.viewer.trim.taken == Some((trim.start_secs, trim.end_secs)) {
+            self.viewer.trim.taken = None;
+        } else if self.viewer.trim.taken.is_none() && !crate::ui::has_unsaved_trim(self) {
+            // It was closed and opened by hand.
+            self.show_edit(trim);
         }
     }
 }
@@ -234,6 +266,8 @@ pub(super) struct Compressed {
 }
 
 pub(super) struct RunningExport {
+    /// The part of a clip that is compressed.
+    pub(super) trim: Option<TrimEdit>,
     pub(super) cancel: Arc<AtomicBool>,
     pub(super) result: Receiver<Result<Compressed, String>>,
 }
@@ -371,6 +405,7 @@ impl RewarpUiState {
             cancel: Arc::default(),
         };
         self.waiting.compress = Some(job.progress.clone());
+        let trim = trim_range.and_then(|_| self.hand_out_trim());
         let cancel = job.cancel.clone();
         let (tx, result) = channel();
         let (waker, previous) = (self.waker.clone(), self.export.last_thread.take());
@@ -382,7 +417,7 @@ impl RewarpUiState {
             let _ = tx.send(job.run());
             waker.wake();
         }));
-        self.export.running = Some(RunningExport { cancel, result });
+        self.export.running = Some(RunningExport { trim, cancel, result });
     }
 
     /// Muting is chosen in the viewer, so it only counts for the clip in there.
@@ -399,6 +434,8 @@ impl RewarpUiState {
         if let Some(job) = self.export.running.take() {
             job.cancel.store(true, Ordering::Relaxed);
             self.waiting.compress = None;
+            // Stopped on purpose, so a clip that was closed stays closed.
+            self.keep_trim(job.trim.filter(|trim| self.viewer.clip == Some(trim.id)));
             self.show_banner("Stopped", now_secs);
         }
     }
@@ -412,8 +449,11 @@ impl RewarpUiState {
         else {
             return;
         };
-        self.export.running = None;
+        let trim = self.export.running.take().and_then(|job| job.trim);
         self.waiting.compress = None;
+        if result.is_err() {
+            self.keep_trim(trim);
+        }
         let (text, extra_secs) = match result {
             Ok(done) => (compressed_text(&done), 2.5),
             Err(error) if error == "Cancelled" => ("Stopped".to_owned(), 2.0),

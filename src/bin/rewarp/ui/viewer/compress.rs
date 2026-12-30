@@ -75,6 +75,12 @@ pub(super) fn button(ui: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame, sh
     }
 }
 
+/// Compresses the open clip, or what is left of it after trimming.
+pub(super) fn begin(state: &mut RewarpUiState, f: &ViewerFrame, o: CompressOptions) {
+    let trim = f.is_trimmed(state).then(|| state.viewer.trim.range());
+    state.start_compress(f.clip, o, trim, f.now_secs);
+}
+
 fn card(ctx: &egui::Context, state: &mut RewarpUiState, f: &ViewerFrame, anchor: Rect) {
     let clip = f.clip;
     let secs = (state.viewer.trim.to - state.viewer.trim.from).max(0.1);
@@ -142,9 +148,8 @@ fn card(ctx: &egui::Context, state: &mut RewarpUiState, f: &ViewerFrame, anchor:
         state.push_config_update(f.now_secs);
     }
     if go {
-        let trim = f.is_trimmed(state).then_some((state.viewer.trim.from, state.viewer.trim.to));
         state.viewer.compress_open = false;
-        state.start_compress(clip, o, trim, f.now_secs);
+        begin(state, f, o);
         return;
     }
     let outside = ctx.input(|i| {

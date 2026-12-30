@@ -471,11 +471,11 @@ fn the_storage_limit_spares_the_clip_being_kept() {
             .unwrap();
         ids.push(clip.id);
     }
-    library
-        .enforce_quota(&root, 500, true, &[ids[0]])
-        .unwrap();
-    assert!(titles(&library).contains(&"kept".to_owned()));
-    assert!(root.join("kept.mp4").exists());
+    let (used, deletable) = library.look_for_room(&root, &[ids[0]]).unwrap();
+    assert_eq!((used, deletable.len()), (2000, 1));
+    assert_eq!(library.delete_for_room(&root, &deletable[0]), Ok(true));
+    assert_eq!(titles(&library), ["kept"]);
+    assert!(root.join("kept.mp4").exists() && !root.join("other.mp4").exists());
 }
 
 #[test]
@@ -495,7 +495,8 @@ fn only_clips_count_for_the_storage_limit() {
         .register_clip(&elsewhere, &root, "elsewhere", "Hades", &metadata(640), 1)
         .unwrap();
     assert_eq!(library.used_bytes(&root), 400);
-    assert_eq!(library.enforce_quota(&root, 500, true, &[]), Ok(0));
+    let (used, deletable) = library.look_for_room(&root, &[]).unwrap();
+    assert_eq!((used, deletable.len()), (400, 1));
     assert!(file.exists() && elsewhere.exists());
 }
 

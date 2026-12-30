@@ -112,7 +112,7 @@ fn main() {
     }
 
     if !ready {
-        return;
+        return rewarp::store::ask_if_nothing_records();
     }
     let restarted = crash::was_restarted();
     let Some(_only_one) = OnlyOne::claim(scripted, restarted) else {

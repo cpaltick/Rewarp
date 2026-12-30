@@ -391,10 +391,13 @@ impl eframe::App for App {
         self.state.finish_sending(LAST_CHANGES);
         let mut config = self.config_to_save();
         config.window = self.window_to_save(&config.window);
+        let last_words = self.state.last_words(&config);
         // The recorder has a copy of its own, and would save that over ours.
-        if self.state.link.answered && rewarp::ipc::hand_over_settings(config.clone()) {
+        if self.state.link.answered && rewarp::ipc::hand_over(&last_words) {
             return;
         }
+        // What a backup brings is not overwritten here either.
+        let Request::Settings(config) = last_words else { return };
         if let Err(error) = config.save_to_dir(&AppConfig::app_data_dir()) {
             rewarp::log::warn("ui", &format!("settings not saved on exit: {error}"));
         }

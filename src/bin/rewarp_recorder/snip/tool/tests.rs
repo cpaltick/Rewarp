@@ -33,6 +33,7 @@ fn it_opens_where_the_bar_is() {
 
 #[test]
 fn only_new_begins() {
+    let _turn = last::turn();
     let mut full = tool(1.0, false);
     for button in [Button::Video, Button::Window, Button::Screen, Button::Text, Button::Area, Button::Delay] {
         assert!(!click(&mut full, button), "{button:?}");
@@ -92,6 +93,7 @@ fn it_can_be_moved() {
 /// Opens the real window, far away from every screen.
 #[test]
 fn it_opens_and_closes() {
+    let _turn = last::turn();
     let core = super::super::super::testing::TestCore::new();
     let shared = core.arc();
     let mut at = POINT::default();
@@ -138,7 +140,6 @@ fn it_opens_and_closes() {
     }
     assert_eq!(shown.join().unwrap(), Ok(true));
     assert_eq!(last::chosen().0, Take::Text);
-    last::keep((Take::Photo, Shape::Area));
     assert!(!unsafe { IsWindow(hwnd) }.as_bool());
 }
 

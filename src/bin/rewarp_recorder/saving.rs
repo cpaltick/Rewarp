@@ -18,8 +18,9 @@ use rewarp::ring_buffer::{useful_parts, Footage, FootagePart};
 use rewarp::win_ffi::{qpc_now_100ns, unix_now_secs};
 
 use super::audio_loop::wait_for_sound;
-use super::core::{hold, with_library, Core, DaemonCore, PacketSink, TICKS_PER_SEC};
+use super::core::{hold, Core, DaemonCore, PacketSink, TICKS_PER_SEC};
 use super::lifecycle::{go_on_in_background, in_background, wait_for_more};
+use super::requests::make_room;
 
 pub(super) use names::next_number;
 pub(super) use write::{free_space_near, move_in, write_part, ClipJob, Kind, Written};
@@ -214,26 +215,7 @@ fn write_clip(core: &Core, job: &ClipJob, parts: &[FootagePart], now: i64) {
     }
     // Only once all files are there, so that none of them is deleted.
     if written > 0 {
-        enforce_quota(core, &new_clips);
-    }
-}
-
-/// Deletes the oldest clips until the size limit is kept, but never `keep`.
-pub(super) fn enforce_quota(core: &Core, keep: &[i64]) {
-    let (root, max_bytes, on) = {
-        let c = hold(core);
-        let max_bytes = u64::from(c.config.library.limit_gb).saturating_mul(1 << 30);
-        (PathBuf::from(&c.config.library.folder), max_bytes, c.config.library.delete_oldest)
-    };
-    match with_library(core, |library| library.enforce_quota(&root, max_bytes, on, keep)) {
-        Ok(0) => {}
-        Ok(removed) => {
-            let clips = if removed == 1 { "clip" } else { "clips" };
-            let mut c = hold(core);
-            c.push_event(format!("Storage limit reached: {removed} old {clips} deleted"));
-            c.clips_dirty = true;
-        }
-        Err(e) => hold(core).push_event(format!("Storage quota cleanup failed: {e}")),
+        make_room(core, &new_clips);
     }
 }
 

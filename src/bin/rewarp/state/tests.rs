@@ -7,7 +7,7 @@ use rewarp::library::Mark;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
-use rewarp::ipc::{ClipChange, Reply};
+use rewarp::ipc::{ClipChange, Reply, TrimEdit};
 
 use super::jobs::{Compressed, Muting, RunningExport, Starter};
 use super::recorder::{empty_snapshot, Answer, Outgoing, Pace, RecorderLink};
@@ -349,26 +349,23 @@ fn settings_are_sent_once_they_settle() {
 }
 
 #[test]
-fn waiting_settings_do_not_undo_replay_or_the_folder() {
+fn waiting_settings_do_not_undo_what_has_its_own_request() {
     let (mut state, recorder) = test_state();
     state.link.unsent = Some(AppConfig { replay: rewarp::config::ReplaySettings {
         on: false,
         ..Default::default()
     }, ..Default::default() });
     state.dispatch_ipc(Request::Replay(true), 0.0);
-    assert!(state.link.unsent.as_ref().unwrap().replay.on);
-    recorder.next();
-    state.dispatch_ipc(
-        Request::MoveLibrary { to: "D:/clips".into(),
-        },
-        0.0,
-    );
-    assert!(matches!(recorder.next().request, Request::Settings(c) if c.replay.on));
-    assert!(matches!(
-        recorder.next().request,
-        Request::MoveLibrary { .. }
-    ));
-    assert!(state.link.unsent.is_none());
+    state.dispatch_ipc(Request::MoveLibrary { to: "D:/clips".into() }, 0.0);
+    state.dispatch_ipc(Request::Limit { gb: 70, delete_oldest: true, agreed: Vec::new() }, 0.0);
+    assert!(matches!(recorder.next().request, Request::Replay(true)));
+    assert!(matches!(recorder.next().request, Request::MoveLibrary { .. }));
+    assert!(matches!(recorder.next().request, Request::Limit { gb: 70, .. }));
+    for config in [&state.snapshot.config, state.link.unsent.as_ref().unwrap()] {
+        let library = &config.library;
+        assert!(config.replay.on && library.folder == "D:/clips");
+        assert_eq!((library.limit_gb, library.delete_oldest), (70, true));
+    }
 }
 
 #[test]
@@ -421,6 +418,19 @@ fn settings_wait_for_a_backup_and_keep_what_it_brings() {
     assert!(sent.app.welcomed &&sent.library.real_files && sent.library.trash_days == 9);
     assert_eq!((sent.library.folder.as_str(), sent.library.folders.len()), ("D:/clips", 2));
     assert_eq!(state.snapshot.config, sent);
+}
+
+#[test]
+fn a_window_that_closes_does_not_undo_a_backup() {
+    let (mut state, recorder) = test_state();
+    let mut config = AppConfig::default();
+    config.window.page = Some("Trash".into());
+    assert!(matches!(state.last_words(&config), Request::Settings(all) if all == config));
+    state.dispatch_ipc(Request::Restore { path: "b.json".into(), real_folders: true }, 0.0);
+    assert!(matches!(state.last_words(&config), Request::Window(window) if window == config.window));
+    recorder.answer(&recorder.next(), response(None));
+    state.poll_background_ipc(&egui::Context::default(), 1.0);
+    assert!(matches!(state.last_words(&config), Request::Settings(_)));
 }
 
 #[test]
@@ -478,6 +488,46 @@ fn asks_one_question_at_a_time_by_the_recorders_revision() {
     recorder.answer(&question, response(None));
     state.poll_background_ipc(&ctx, 5.1);
     recorder.next();
+}
+
+#[test]
+fn an_edit_that_was_not_saved_opens_again() {
+    let ctx = egui::Context::default();
+    let edit = TrimEdit {
+        id: 7,
+        start_secs: 3.0,
+        end_secs: 9.0,
+        overwrite: true,
+        muted_audio_tracks: vec![1],
+        cut_ranges: vec![],
+        audio_mute_ranges: vec![],
+        track_volumes: vec![],
+    };
+    let answered = |ok: bool, busy_with: Option<i64>| {
+        let (mut state, recorder) = test_state();
+        state.snapshot.library.clips = vec![clip(7, 1, 20.0), clip(8, 1, 20.0)];
+        state.dispatch_ipc(Request::SaveEdit(edit.clone()), 0.0);
+        state.dispatch_ipc(Request::Record, 0.0);
+        if let Some(id) = busy_with {
+            state.reset_viewer_for(&clip(id, 1, 20.0), 0.0);
+        }
+        let reply = Reply { ok, message: Some("The clip is in use".into()), ..Default::default() };
+        recorder.answer(&recorder.next(), reply);
+        // This was refused as well before the window looked.
+        recorder.answer(&recorder.next(), Reply::default());
+        state.poll_background_ipc(&ctx, 1.0);
+        assert_eq!(banner(&state), "The clip is in use");
+        state
+    };
+    let state = answered(false, None);
+    assert_eq!((state.viewer.clip, state.viewer.trim.range()), (Some(7), (3.0, 9.0)));
+    assert_eq!(state.viewer.muted_tracks, [1]);
+    assert!(crate::ui::has_unsaved_trim(&state));
+    assert_eq!(answered(true, None).viewer.clip, None);
+    let busy = answered(false, Some(8));
+    assert_eq!((busy.viewer.clip, busy.viewer.trim.from), (Some(8), 0.0), "another clip was opened");
+    let again = answered(false, Some(7));
+    assert_eq!((again.viewer.trim.range(), again.viewer.muted_tracks.as_slice()), ((3.0, 9.0), [1].as_slice()), "it was open again");
 }
 
 #[test]
@@ -650,7 +700,9 @@ fn muted_tracks_beyond_the_count_are_left_out() {
 
 fn running_export(state: &mut RewarpUiState) -> Sender<Result<Compressed, String>> {
     let (tx, result) = channel();
+    let trim = state.hand_out_trim();
     state.export.running = Some(RunningExport {
+        trim,
         cancel: Arc::default(),
         result,
     });
@@ -690,6 +742,105 @@ fn compress_results_are_told() {
     }
 }
 
+/// A trim that was copied or compressed is not lost, one that failed is.
+#[test]
+fn only_a_trim_that_got_somewhere_goes_without_a_question() {
+    let (mut state, _recorder) = test_state();
+    state.snapshot.library.clips = vec![clip(7, 1, 20.0)];
+    let trimmed = |state: &mut RewarpUiState| {
+        state.reset_viewer_for(&clip(7, 1, 20.0), 1.0);
+        state.viewer.trim.from = 3.0;
+        assert!(crate::ui::has_unsaved_trim(state));
+        state.hand_out_trim();
+        assert!(!crate::ui::has_unsaved_trim(state));
+    };
+    trimmed(&mut state);
+    state.viewer.trim.to = 9.0;
+    assert!(crate::ui::has_unsaved_trim(&state), "it was changed since");
+
+    for (result, asks) in [(Ok(()), false), (Err("locked".to_owned()), true)] {
+        trimmed(&mut state);
+        let (tx, rx) = channel();
+        state.waiting.copy = Some((rx, state.hand_out_trim()));
+        tx.send(result).unwrap();
+        state.take_edited_copy(1.0);
+        assert_eq!(crate::ui::has_unsaved_trim(&state), asks);
+    }
+    let done = Ok(Compressed { path: "out.mp4".into(), bytes: 1, on_clipboard: true });
+    for (result, asks) in [(done, false), (Err("disk full".to_owned()), true)] {
+        trimmed(&mut state);
+        running_export(&mut state).send(result).unwrap();
+        state.take_compressed(1.0);
+        assert_eq!(crate::ui::has_unsaved_trim(&state), asks);
+    }
+    trimmed(&mut state);
+    let _thread = running_export(&mut state);
+    state.cancel_export(1.0);
+    assert!(crate::ui::has_unsaved_trim(&state), "stopped");
+
+    // Another part was copied while the first one was compressed.
+    trimmed(&mut state);
+    let compressing = running_export(&mut state);
+    state.viewer.trim.from = 5.0;
+    state.hand_out_trim();
+    compressing.send(Err("disk full".to_owned())).unwrap();
+    state.take_compressed(1.0);
+    assert!(!crate::ui::has_unsaved_trim(&state) && state.viewer.trim.from == 5.0);
+}
+
+#[test]
+fn a_trim_without_a_file_opens_again() {
+    let ctx = egui::Context::default();
+    let closed = |fail: &dyn Fn(&mut RewarpUiState), open: Option<i64>| {
+        let (mut state, _recorder) = test_state();
+        state.snapshot.library.clips = vec![clip(7, 1, 20.0), clip(8, 1, 20.0)];
+        state.reset_viewer_for(&clip(7, 1, 20.0), 1.0);
+        (state.viewer.trim.from, state.viewer.muted_tracks) = (3.0, vec![1]);
+        fail(&mut state);
+        state.close_clip_modal();
+        if let Some(id) = open {
+            state.reset_viewer_for(&clip(id, 1, 20.0), 2.0);
+        }
+        state.poll_background_ipc(&ctx, 3.0);
+        state
+    };
+    let copying = |state: &mut RewarpUiState| {
+        let (tx, rx) = channel();
+        state.waiting.copy = Some((rx, state.hand_out_trim()));
+        tx.send(Err("locked".to_owned())).unwrap();
+    };
+    let compressing = |state: &mut RewarpUiState| running_export(state).send(Err("disk full".to_owned())).unwrap();
+    for fail in [&copying as &dyn Fn(&mut RewarpUiState), &compressing] {
+        let state = closed(fail, None);
+        assert_eq!((state.viewer.clip, state.viewer.trim.range()), (Some(7), (3.0, 20.0)));
+        assert_eq!(state.viewer.muted_tracks, [1]);
+        assert!(crate::ui::has_unsaved_trim(&state));
+        let again = closed(fail, Some(7));
+        assert_eq!((again.viewer.trim.range(), again.viewer.muted_tracks.as_slice()), ((3.0, 20.0), &[1][..]));
+        let busy = closed(fail, Some(8));
+        assert_eq!((busy.viewer.clip, busy.viewer.trim.from), (Some(8), 0.0), "another clip was opened");
+    }
+}
+
+#[test]
+fn stopping_puts_the_trim_back_into_its_clip() {
+    for open in [None, Some(7), Some(8)] {
+        let (mut state, _recorder) = test_state();
+        state.snapshot.library.clips = vec![clip(7, 1, 20.0), clip(8, 1, 20.0)];
+        state.reset_viewer_for(&clip(7, 1, 20.0), 1.0);
+        state.viewer.trim.from = 3.0;
+        let _thread = running_export(&mut state);
+        state.close_clip_modal();
+        if let Some(id) = open {
+            state.reset_viewer_for(&clip(id, 1, 20.0), 2.0);
+        }
+        state.cancel_export(3.0);
+        state.poll_background_ipc(&egui::Context::default(), 3.0);
+        assert_eq!(state.viewer.clip, open, "none opens by itself");
+        assert_eq!(crate::ui::has_unsaved_trim(&state), open == Some(7));
+    }
+}
+
 #[test]
 fn stopping_a_compress_job_forgets_it() {
     let (mut state, _recorder) = test_state();
@@ -719,7 +870,7 @@ fn copies_are_told() {
         assert!(state.waiting.export.is_none());
     }
     let (tx, rx) = channel();
-    state.waiting.copy = Some(rx);
+    state.waiting.copy = Some((rx, None));
     tx.send(Err("locked".into())).unwrap();
     state.poll_background_ipc(&ctx, 1.0);
     assert_eq!(banner(&state), "Nothing was copied: locked");
@@ -796,6 +947,7 @@ fn an_install_waits_for_the_editor() {
     let open = clip(1, 1, 8.0);
     state.snapshot.library.clips = vec![open.clone()];
     state.reset_viewer_for(&open, 0.0);
+    state.viewer.muted_tracks = vec![0];
     assert!(state.update_waits_for().is_none(), "it was only looked at");
     state.viewer.trim.from = 3.0;
     assert!(!state.start_ready_update() && state.update_waits_for().is_some());

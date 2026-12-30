@@ -143,6 +143,18 @@ mod tests {
         assert_eq!((after.clips.len(), after.used_bytes), (1, 12));
     }
 
+    /// Looking through it can take a while.
+    #[test]
+    fn another_folder_does_not_have_the_size_of_the_old_one() {
+        let core = TestCore::new();
+        core.add_clip("a", 7);
+        let mut c = core.hold();
+        let before = c.snapshot().library;
+        c.use_clips_folder("C:/elsewhere".to_owned());
+        let after = c.snapshot_since(before.rev).library;
+        assert_eq!((before.used_bytes, after.used_bytes, after.omitted), (7, 0, false));
+    }
+
     #[test]
     fn the_game_is_hidden_while_the_desktop_is_recorded() {
         let core = TestCore::new();

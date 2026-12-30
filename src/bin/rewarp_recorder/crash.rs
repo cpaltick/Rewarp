@@ -44,7 +44,9 @@ pub(super) static ENDING: AtomicBool = AtomicBool::new(false);
 
 static PROGRAM: OnceLock<(PathBuf, Instant)> = OnceLock::new();
 
+/// Also after an update from the Microsoft Store, for which Windows closes it.
 pub(super) fn restart_after_crash() {
+    rewarp::store::come_back_after_update(RESTART);
     if let Ok(exe) = std::env::current_exe() {
         let _ = PROGRAM.set((exe, Instant::now()));
         on_crash(crashed);

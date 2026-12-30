@@ -419,7 +419,10 @@ pub fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
 fn shell_delete(path: &Path) -> (i32, bool) {
     let mut from = os_to_wide_null(path.as_os_str());
     from.push(0); // The list of paths needs its own closing zero.
-    let flags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    let mut flags = FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    if !crate::config::runs_tests() {
+        flags |= FOF_ALLOWUNDO;
+    }
     let mut operation = SHFILEOPSTRUCTW {
         wFunc: FO_DELETE,
         pFrom: PCWSTR(from.as_ptr()),

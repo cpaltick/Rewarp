@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
+use rewarp::ipc::TrimEdit;
 use rewarp::library::{ClipRecord, Mark};
 use rewarp::player::AudioTrackInfo;
 
-use super::RewarpUiState;
+use super::{RewarpUiState, Trim};
 
 /// The decoder's track list. It holds waveforms, so it is copied only when
 /// the decoder has a new one.
@@ -40,8 +41,7 @@ impl RewarpUiState {
         self.pages.clip_menu = None;
         self.pages.hover = None;
 
-        self.viewer.trim.from = 0.0;
-        self.viewer.trim.to = clip.secs.max(0.5);
+        self.viewer.trim = Trim { to: clip.secs.max(0.5), ..Default::default() };
         self.viewer.muted_tracks.clear();
         self.audio_tracks = None;
         self.viewer.scrub.clear();
@@ -50,7 +50,6 @@ impl RewarpUiState {
         self.viewer.title.editing = false;
         self.viewer.title.just_opened = false;
 
-        self.viewer.trim.ask_replace = None;
         self.viewer.ask_discard = None;
     }
 
@@ -71,6 +70,16 @@ impl RewarpUiState {
     fn forget_backdrop(&mut self) {
         self.viewer.backdrop = None;
         self.viewer.backdrop_asked_at = None;
+    }
+
+    /// Goes back to a trim, and to the sounds that were switched off with it.
+    pub(super) fn show_edit(&mut self, edit: TrimEdit) {
+        (self.viewer.trim.from, self.viewer.trim.to) = (edit.start_secs, edit.end_secs);
+        self.viewer.muted_tracks = edit.muted_audio_tracks;
+        if let Some(decoder) = &self.player.decoder {
+            decoder.set_muted_tracks(self.viewer.muted_tracks.clone());
+            decoder.set_track_volumes(self.active_stem_gains_vec(usize::MAX));
+        }
     }
 
     /// The muted tracks this clip really has.

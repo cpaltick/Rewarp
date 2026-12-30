@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use egui::TextureHandle;
 use rewarp::config::AppConfig;
+use rewarp::ipc::TrimEdit;
 use rewarp::library::ExternalClipSource;
 
 use super::{NavTab, SettingsCategory, SortOrder, UpdateStatus};
@@ -25,6 +26,9 @@ pub struct Link {
     /// It is silent for longer than a busy PC explains.
     pub lost: bool,
     pub waiting_since: Option<f64>,
+    /// The clips folder whose size the recorder told last. The settings can have
+    /// another one already.
+    pub counted_folder: String,
     /// Settings that are sent when the user stops changing them.
     pub unsent: Option<AppConfig>,
     pub send_at: f64,
@@ -173,13 +177,21 @@ pub enum Leaving {
 pub struct Trim {
     pub from: f32,
     pub to: f32,
+    /// The part that was copied or compressed: that one is not lost.
+    pub taken: Option<(f32, f32)>,
     /// Asks whether this clip may be replaced.
     pub ask_replace: Option<i64>,
 }
 
+impl Trim {
+    pub fn range(&self) -> (f32, f32) {
+        (self.from, self.to)
+    }
+}
+
 impl Default for Trim {
     fn default() -> Self {
-        Self { from: 0.0, to: 1.0, ask_replace: None }
+        Self { from: 0.0, to: 1.0, taken: None, ask_replace: None }
     }
 }
 
@@ -202,7 +214,8 @@ pub struct RenameDialog {
 pub struct Waiting {
     /// (copied, failed)
     pub export: Option<Receiver<(usize, usize)>>,
-    pub copy: Option<Receiver<Result<(), String>>>,
+    /// An edited copy, and the trim that is in it.
+    pub copy: Option<(Receiver<Result<(), String>>, Option<TrimEdit>)>,
     /// Percent of a running compress job.
     pub compress: Option<Arc<AtomicU32>>,
 }

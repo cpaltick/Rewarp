@@ -8,18 +8,23 @@ impl AppConfig {
     /// Folder for settings and other data. Only answers the question; nothing
     /// is created.
     pub fn app_data_dir() -> PathBuf {
-        let program = std::env::current_exe().ok();
-        let program_dir = program.as_deref().and_then(Path::parent);
-        if cfg!(test) || program.as_deref().is_some_and(is_of_tests) {
+        if runs_tests() {
             return std::env::temp_dir().join("rewarp-tests");
         }
+        let program = std::env::current_exe().ok();
+        let program_dir = program.as_deref().and_then(Path::parent);
         crate::store::data_dir().unwrap_or_else(|| data_dir(program_dir, std::env::var_os("APPDATA")))
     }
 }
 
+/// Tests must never get at the settings, the clips or the Recycle Bin of whoever
+/// runs them.
+pub(crate) fn runs_tests() -> bool {
+    cfg!(test) || std::env::current_exe().is_ok_and(|program| is_of_tests(&program))
+}
+
 /// Cargo ends the names of test programs with 16 hexadecimal digits, wherever
-/// it puts them. They must never get at the settings and clips of whoever runs
-/// them.
+/// it puts them.
 fn is_of_tests(program: &Path) -> bool {
     let name = program.file_stem().unwrap_or_default().to_string_lossy();
     name.rsplit_once('-').is_some_and(|(_, end)| end.len() == 16 && end.bytes().all(|b| b.is_ascii_hexdigit()))

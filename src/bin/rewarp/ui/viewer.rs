@@ -54,7 +54,8 @@ struct ViewerFrame<'a> {
     now_secs: f64,
     prev_clip_id: Option<i64>,
     next_clip_id: Option<i64>,
-    has_unsaved_edits: bool,
+    /// Something in the clip could be saved: a trim, or sounds left out.
+    has_edits: bool,
     trashed: bool,
     modal_blocked: bool,
     scrub_id: Id,
@@ -64,10 +65,20 @@ impl ViewerFrame<'_> {
     fn is_trimmed(&self, state: &RewarpUiState) -> bool {
         is_trimmed(state, self.dur)
     }
+
+    fn would_lose_trim(&self, state: &RewarpUiState) -> bool {
+        would_lose_trim(state, self.dur)
+    }
 }
 
 fn is_trimmed(state: &RewarpUiState, dur: f32) -> bool {
     state.viewer.trim.from > 0.05 || state.viewer.trim.to < dur - 0.05
+}
+
+/// Not when just this part was copied or compressed.
+fn would_lose_trim(state: &RewarpUiState, dur: f32) -> bool {
+    let trim = &state.viewer.trim;
+    is_trimmed(state, dur) && trim.taken != Some(trim.range())
 }
 
 /// How long a clip counts as at least.
@@ -75,10 +86,11 @@ fn secs_of(clip: &ClipRecord) -> f32 {
     clip.secs.max(0.5)
 }
 
-/// Whether the open clip has changes that would be lost now.
-pub(crate) fn has_unsaved_edits(state: &RewarpUiState) -> bool {
+/// Whether the open clip has a trim that would be lost now. Sounds that are
+/// switched off do not count: that is also how a clip is only watched.
+pub(crate) fn has_unsaved_trim(state: &RewarpUiState) -> bool {
     let clip = state.viewer.clip.and_then(|id| state.any_clip(id));
-    clip.is_some_and(|clip| is_trimmed(state, secs_of(clip)) || !state.viewer.muted_tracks.is_empty())
+    clip.is_some_and(|clip| would_lose_trim(state, secs_of(clip)))
 }
 
 pub(in crate::ui) fn render_clip_modal(ctx: &egui::Context, state: &mut RewarpUiState, now_secs: f64) {
@@ -98,7 +110,7 @@ pub(in crate::ui) fn render_clip_modal(ctx: &egui::Context, state: &mut RewarpUi
         now_secs,
         prev_clip_id: around.prev,
         next_clip_id: around.next,
-        has_unsaved_edits: has_unsaved_edits(state),
+        has_edits: is_trimmed(state, dur) || !state.viewer.muted_tracks.is_empty(),
         trashed,
         modal_blocked: state.viewer.ask_discard.is_some()
             || state.viewer.trim.ask_replace.is_some()
@@ -125,13 +137,8 @@ pub(in crate::ui) fn render_clip_modal(ctx: &egui::Context, state: &mut RewarpUi
     }
 
     let layout = ModalLayout::new(state, &f, smooth_pos, ready, thumb);
-    if state.viewer.fullscreen {
-        fullscreen::render_fullscreen(state, &f, &layout);
-        dialogs::render_discard_prompt(state, &f);
-        return;
-    }
-
-    if let Some(action) = window::render(state, &f, &layout) {
+    let view = if state.viewer.fullscreen { fullscreen::render } else { window::render };
+    if let Some(action) = view(state, &f, &layout) {
         action.run(state, &f, &layout);
     }
     if state.viewer.clip == Some(id) {

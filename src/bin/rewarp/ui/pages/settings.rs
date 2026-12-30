@@ -22,7 +22,7 @@ mod screenshots;
 mod sources;
 pub(super) mod setup_pages;
 
-pub(crate) use app::Startup;
+pub(crate) use app::{NewLimit, Startup};
 pub(crate) use backups::Backups;
 pub(crate) use game_lists::TypedGame;
 pub(crate) use open_apps::OpenApps;
