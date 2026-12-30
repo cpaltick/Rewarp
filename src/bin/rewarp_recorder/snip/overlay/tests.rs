@@ -168,8 +168,7 @@ fn after(messages: &[(u32, i32, i32)]) -> Answer {
 
 fn after_on(overlay: fn() -> Overlay, messages: &[(u32, i32, i32)]) -> Answer {
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _turn = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = super::super::last::turn();
     std::thread::scope(|s| {
         let asked = s.spawn(|| ask(overlay(), POINT { x: -9000, y: -9000 }).unwrap());
         let hwnd = loop {
