@@ -292,6 +292,8 @@ impl DaemonCore {
         let old = std::mem::replace(&mut self.config.library.folder, folder);
         if old != self.config.library.folder {
             self.room.leave_folder();
+            // The size of the old folder says nothing about this one.
+            self.clips_dirty = true;
             self.clips_folder_left(&old);
         }
     }

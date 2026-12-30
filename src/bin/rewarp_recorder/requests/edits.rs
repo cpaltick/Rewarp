@@ -79,7 +79,10 @@ pub(super) fn trim(core: &Core, edit: &TrimEdit) -> Answer {
     g.clips_dirty = true;
     g.push_event(format!("Exported edited clip: {}", clip.title));
     // Without its name, which can sound like an error.
-    done(&mut g, "Saved as a new clip".to_owned())
+    let answer = done(&mut g, "Saved as a new clip".to_owned());
+    drop(g);
+    limit::make_room_soon(core, vec![clip.id, source.id]);
+    answer
 }
 
 /// Where the edited file goes: over its clip, or to a name nothing has. Edits
@@ -101,7 +104,8 @@ fn target(from: &Path, overwrite: bool, suffix: &str, now: i64) -> PathBuf {
 }
 
 /// Enters a file of the editor into the library, in the folder of its source.
-pub(super) fn add_edited(core: &Core, path: &Path, source_id: i64, title: &str) -> Answer {
+/// The clips in it are `used`.
+pub(super) fn add_edited(core: &Core, path: &Path, source_id: i64, title: &str, used: Vec<i64>) -> Answer {
     let failed = |e| format!("Could not add the edited clip: {e}");
     let meta = probe_mp4_metadata(path).map_err(failed)?;
     let (source, root) = source_of(core, source_id)?;
@@ -116,7 +120,10 @@ pub(super) fn add_edited(core: &Core, path: &Path, source_id: i64, title: &str) 
     }
     g.clips_dirty = true;
     g.push_event(format!("Edited clip saved: {}", clip.title));
-    done(&mut g, "Your edit is in the library".to_owned())
+    let answer = done(&mut g, "Your edit is in the library".to_owned());
+    drop(g);
+    limit::make_room_soon(core, [vec![clip.id, source_id], used].concat());
+    answer
 }
 
 #[cfg(test)]

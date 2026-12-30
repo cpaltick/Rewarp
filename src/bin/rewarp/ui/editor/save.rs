@@ -159,8 +159,9 @@ fn start(ctx: &egui::Context, e: &Editor, library: &LibrarySettings) -> SaveJob 
     // Empty means: named by its game, shown as "Untitled".
     let title = e.name.trim().to_owned();
     let job = SaveJob { progress: progress.clone(), cancel: cancel.clone(), rx, out: out.clone() };
-    let add = Request::AddEdited { path: out.to_string_lossy().into_owned(), source_id: e.clip.id, title };
     let (project, ctx) = (e.h.now().clone(), ctx.clone());
+    let used = project.media.iter().filter_map(|media| media.clip).collect();
+    let add = Request::AddEdited { path: out.to_string_lossy().into_owned(), source_id: e.clip.id, title, used };
     // The same format as the clip, so it plays wherever that does. Very wide
     // pictures do not fit into H.264.
     let (w, h) = project.canvas();

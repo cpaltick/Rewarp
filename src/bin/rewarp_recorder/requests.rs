@@ -178,8 +178,8 @@ fn answer(request: Request, core: &Core) -> Answer {
             say(&mut c, "Trash emptied")
         }
         Request::SaveEdit(edit) => edits::trim(core, &edit),
-        Request::AddEdited { path, source_id, title } => {
-            edits::add_edited(core, Path::new(&path), source_id, title.trim())
+        Request::AddEdited { path, source_id, title, used } => {
+            edits::add_edited(core, Path::new(&path), source_id, title.trim(), used)
         }
 
         Request::Limit { gb, delete_oldest, folder, known } => limit::set(core, gb, delete_oldest, &folder, known),

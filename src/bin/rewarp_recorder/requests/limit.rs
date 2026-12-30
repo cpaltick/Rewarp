@@ -16,11 +16,14 @@ const NOT_ON: &str = "Over the storage limit, so old clips are not deleted";
 pub(in super::super) struct Room {
     /// Folders and imports that are being looked through.
     coming_in: u32,
-    /// Bytes of clips Rewarp has made since there was last room for all of them.
+    /// Whether the limit is to be kept once they are.
+    waits: bool,
+    /// Bytes of the clips Rewarp has made for which nothing was deleted yet.
     own: u64,
     /// Bytes of old clips that are still to be deleted, as the user has agreed.
     agreed: u64,
-    /// The clips that were saved last. They always stay.
+    /// The clips that were saved last, and what they were made of. They always
+    /// stay.
     newest: Vec<i64>,
 }
 
@@ -28,6 +31,12 @@ impl Room {
     /// Clips in another folder say nothing about the next one.
     pub(in super::super) fn leave_folder(&mut self) {
         (self.own, self.agreed) = (0, 0);
+    }
+
+    /// Whether clips are still coming in. If so, the limit is kept after that.
+    fn has_to_wait(&mut self) -> bool {
+        self.waits = self.coming_in > 0;
+        self.waits
     }
 }
 
@@ -47,10 +56,10 @@ impl Drop for ComingIn<'_> {
         let goes_on = {
             let room = &mut hold(self.0).room;
             room.coming_in -= 1;
-            room.coming_in == 0 && room.agreed > 0
+            room.coming_in == 0 && std::mem::take(&mut room.waits)
         };
         if goes_on {
-            delete_agreed(self.0);
+            keep_limit_soon(self.0);
         }
     }
 }
@@ -120,7 +129,7 @@ pub(super) fn set(core: &Core, gb: u32, delete_oldest: bool, folder: &str, known
     };
     let deletes = delete_oldest && gb > 0;
     let agreed = if deletes && folder == now { known.saturating_sub(limit) } else { 0 };
-    let refused = deletes && used(core, &now).saturating_sub(limit) > expected(limit, own, agreed);
+    let refused = deletes && used(core, &now).saturating_sub(limit) > agreed.saturating_add(own);
     {
         let mut c = hold(core);
         let old = c.config.clone();
@@ -136,11 +145,11 @@ pub(super) fn set(core: &Core, gb: u32, delete_oldest: bool, folder: &str, known
     if refused {
         return Err(NOT_ON.to_owned());
     }
-    delete_agreed(core);
+    keep_limit_soon(core);
     plain(&mut hold(core))
 }
 
-fn delete_agreed(core: &Core) {
+fn keep_limit_soon(core: &Core) {
     in_background(core, "storage limit", |e| format!("Old clips could not be deleted: {e}"), |core| {
         keep_limit(core);
         Ok(())
@@ -151,6 +160,13 @@ fn delete_agreed(core: &Core) {
 pub(in super::super) fn make_room(core: &Core, new: &[i64]) {
     hold(core).room.newest = new.to_vec();
     keep_limit(core);
+}
+
+/// The same for an edit, whose answer does not wait for it. `clips` is what was
+/// made, and the clips it was made of.
+pub(super) fn make_room_soon(core: &Core, clips: Vec<i64>) {
+    hold(core).room.newest = clips;
+    keep_limit_soon(core);
 }
 
 fn keep_limit(core: &Core) {
@@ -171,9 +187,8 @@ fn keep_limit(core: &Core) {
 
 fn delete_oldest(core: &Core) -> Result<usize, String> {
     let (library, own, agreed, newest) = {
-        let c = hold(core);
-        if c.room.coming_in > 0 {
-            // The next clip makes room for these too.
+        let mut c = hold(core);
+        if c.room.has_to_wait() {
             return Ok(0);
         }
         (c.config.library.clone(), c.room.own, c.room.agreed, c.room.newest.clone())
@@ -197,9 +212,9 @@ fn delete_oldest(core: &Core) -> Result<usize, String> {
             return Ok(0);
         }
         let goes_on = || {
-            let c = hold(core);
+            let mut c = hold(core);
             // Many clips would hold up the end.
-            still_so(&c) && c.room.coming_in == 0 && !(c.shutting_down && agreed > 0)
+            still_so(&c) && !c.room.has_to_wait() && !(c.shutting_down && agreed > 0)
         };
         for clip in &deletable {
             if over == 0 {
@@ -240,7 +255,7 @@ fn used(core: &Core, folder: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::testing::TestCore;
+    use super::super::super::testing::{game, one_at_a_time, TestCore};
     use super::*;
 
     fn ask(core: &TestCore, request: Request) -> Reply {
@@ -345,9 +360,53 @@ mod tests {
         keep_limit(&core.arc());
         assert_eq!((left(&core).len(), core.hold().room.own), (5, 27 * GB), "the limit waits");
         drop(coming);
-        let new = save(&core, 1);
-        make_room(&core.arc(), &[new]);
-        assert_eq!((left(&core), limit(&core)), (vec![20, 9, 9, 9, 1], (50, true)));
+        core.wait_for_saves();
+        assert_eq!((left(&core), limit(&core)), (vec![20, 9, 9, 9], (50, true)));
+        assert_eq!(core.hold().room.own, 0);
+    }
+
+    #[test]
+    fn an_edit_makes_room_but_the_clips_in_it_stay() {
+        let _turn = one_at_a_time();
+        let core = TestCore::new();
+        core.hold().track_game(&game(1, "Quake"));
+        core.fill_buffer(4);
+        trigger_save_clip(&core.arc()).unwrap();
+        core.wait_for_saves();
+        let root = core.clips_folder();
+        let clip = core.hold().library.list_active_clips().unwrap().remove(0);
+        // The oldest one, in a folder that is full.
+        core.hold().library.register_clip(Path::new(&clip.file), &root, "a", "Quake", &meta(), 0).unwrap();
+        let others = [10, 11, 12].map(|gb| add(&core, &root, gb));
+        {
+            let library = &mut core.hold().config.library;
+            (library.limit_gb, library.delete_oldest) = (33 + clip.bytes.div_ceil(GB) as u32, true);
+        }
+        let done = |request| {
+            let reply = ask(&core, request);
+            assert!(reply.ok, "{:?}", reply.message);
+            core.wait_for_saves();
+            assert!(Path::new(&clip.file).exists() && core.hold().config.library.delete_oldest);
+            left(&core).into_iter().filter(|gb| *gb >= 10).collect::<Vec<_>>()
+        };
+        let trim = rewarp::ipc::TrimEdit {
+            id: clip.id,
+            start_secs: 0.0,
+            end_secs: 2.0,
+            overwrite: false,
+            muted_audio_tracks: Vec::new(),
+            cut_ranges: Vec::new(),
+            audio_mute_ranges: Vec::new(),
+            track_volumes: Vec::new(),
+        };
+        assert_eq!(done(Request::SaveEdit(trim)), [11, 12]);
+
+        add(&core, &root, 10);
+        let made = root.join("edit.mp4");
+        std::fs::copy(&clip.file, &made).unwrap();
+        let path = made.to_string_lossy().into_owned();
+        let edit = Request::AddEdited { path, source_id: clip.id, title: String::new(), used: vec![others[1]] };
+        assert_eq!(done(edit), [11, 10]);
     }
 
     #[test]
@@ -464,18 +523,20 @@ mod tests {
         };
         assert!(set(20, false, &here, 0).ok);
         assert_eq!(limit(&core), (20, false));
-        // Another folder was chosen, and the window had not heard of its clips.
-        for (folder, known) in [(here.as_str(), 0), ("D:/before", 35 * GB)] {
-            let refused = set(20, true, folder, known);
+        // Another folder was chosen or clips came in, and the window had not
+        // heard of them. Even a few are too many then.
+        for (gb, folder, known) in [(20, here.as_str(), 0), (20, "D:/before", 35 * GB), (34, &here, 34 * GB)] {
+            let refused = set(gb, true, folder, known);
             assert_eq!((refused.ok, refused.message.as_deref()), (false, Some(NOT_ON)));
-            assert_eq!((limit(&core), left(&core)), ((20, false), vec![30, 5]));
+            assert_eq!((limit(&core), left(&core)), ((gb, false), vec![30, 5]));
         }
-        // It asked.
+        // It asked, and then a clip was saved.
+        save(&core, 1);
         assert!(set(20, true, &here, 35 * GB).ok);
-        assert_eq!((limit(&core), left(&core)), ((20, true), vec![5]));
+        assert_eq!((limit(&core), left(&core)), ((20, true), vec![5, 1]));
         assert!(core.saved_settings().library.delete_oldest);
         assert!(set(40, true, &here, 0).ok && set(0, true, &here, 0).ok, "all of them fit");
-        assert_eq!((limit(&core), left(&core)), ((0, true), vec![5]));
+        assert_eq!((limit(&core), left(&core)), ((0, true), vec![5, 1]));
     }
 
     #[test]
