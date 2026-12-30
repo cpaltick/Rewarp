@@ -525,7 +525,8 @@ mod tests {
         assert_eq!(limit(&core), (20, false));
         // Another folder was chosen or clips came in, and the window had not
         // heard of them. Even a few are too many then.
-        for (gb, folder, known) in [(20, here.as_str(), 0), (20, "D:/before", 35 * GB), (34, &here, 34 * GB)] {
+        let other = "D:/before";
+        for (gb, folder, known) in [(20, here.as_str(), 0), (20, other, 35 * GB), (34, &here, 34 * GB), (34, other, 35 * GB)] {
             let refused = set(gb, true, folder, known);
             assert_eq!((refused.ok, refused.message.as_deref()), (false, Some(NOT_ON)));
             assert_eq!((limit(&core), left(&core)), ((gb, false), vec![30, 5]));
