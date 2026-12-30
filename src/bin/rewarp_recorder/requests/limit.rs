@@ -131,15 +131,20 @@ pub(super) fn bring_in(core: &Core, work: impl FnOnce() -> Result<String, String
 /// Sets the limit. The user was told that the clips in `agreed` are deleted for
 /// it.
 pub(super) fn set(core: &Core, gb: u32, delete_oldest: bool, agreed: HashSet<i64>) -> Answer {
-    let (folder, newest, own) = {
+    let folder = hold(core).config.library.folder.clone();
+    set_for(core, &folder, gb, delete_oldest, agreed)
+}
+
+fn set_for(core: &Core, folder: &str, gb: u32, delete_oldest: bool, agreed: HashSet<i64>) -> Answer {
+    let (newest, own) = {
         let mut c = hold(core);
         c.room.newest.retain(|id| !agreed.contains(id));
-        (c.config.library.folder.clone(), c.room.newest.clone(), c.room.own)
+        (c.room.newest.clone(), c.room.own)
     };
     let deletes = delete_oldest && gb > 0;
     let mut refused = false;
     if deletes {
-        let excess = Excess::look(core, Path::new(&folder), u64::from(gb) * GB, &newest, &agreed)?;
+        let excess = Excess::look(core, Path::new(folder), u64::from(gb) * GB, &newest, &agreed)?;
         // Others would have to go as well, like those that just came in.
         refused = excess.rest().min(size(&excess.others)) > own;
     }
@@ -592,6 +597,13 @@ mod tests {
         assert!(core.saved_settings().library.delete_oldest);
         assert!(set(&core, 40, true, &[]).ok && set(&core, 0, true, &[]).ok, "all of them fit");
         assert_eq!((limit(&core), left(&core)), ((0, true), vec![5, 1]));
+        // The folder was changed while Rewarp looked at the one before.
+        let before = core.clips_folder().with_file_name("before");
+        let refused = set_for(&core.arc(), &before.to_string_lossy(), 1, true, HashSet::from([small]));
+        core.wait_for_saves();
+        assert_eq!(refused.unwrap_err(), NOT_ON);
+        assert_eq!((limit(&core), left(&core)), ((1, false), vec![5, 1]));
+        assert!(core.hold().room.agreed.is_empty());
     }
 
     #[test]
