@@ -80,9 +80,7 @@ pub(in crate::ui::pages) fn storage(ui: &mut Ui, state: &mut RewarpUiState, now:
     panel(ui, |ui| {
         app::clips_folder_row(ui, state, now);
         divider(ui);
-        app::storage_limit_row(ui, state, now);
-        divider(ui);
-        app::auto_delete_row(ui, state, now);
+        app::limit_rows(ui, state, now);
         divider(ui);
         cloud::setup_row(ui, state);
     });

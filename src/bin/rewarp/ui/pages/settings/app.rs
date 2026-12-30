@@ -8,7 +8,7 @@ use rewarp::ui_kit::{Button, ButtonKind, ConfirmDialog, DialogOutcome, Toggle};
 
 use super::kit::{self, card, divider, row};
 use super::recording::DD_W;
-use super::{commit, commit_soon};
+use super::commit;
 use crate::state::{NavTab, RewarpUiState};
 use crate::ui::tr_ui;
 
@@ -89,9 +89,7 @@ pub(super) fn space(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             });
         });
         divider(ui);
-        storage_limit_row(ui, state, now);
-        divider(ui);
-        auto_delete_row(ui, state, now);
+        limit_rows(ui, state, now);
     });
 }
 
@@ -104,37 +102,87 @@ pub(super) fn clips_folder_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64)
     });
 }
 
-pub(super) fn storage_limit_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
-    let limit = state.snapshot.config.library.limit_gb;
-    let used = state.used_storage_gb();
-    let desc = if limit == 0 {
+/// A storage limit that was just chosen. It counts as soon as nothing has to be
+/// asked about it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NewLimit {
+    gb: u32,
+    delete_oldest: bool,
+    asked: bool,
+}
+
+impl NewLimit {
+    /// Bytes of clips that would be deleted at once.
+    fn deletes(&self, library: &rewarp::ipc::LibraryState) -> u64 {
+        if !self.delete_oldest || self.gb == 0 {
+            return 0;
+        }
+        let too_much = library.used_bytes.saturating_sub(u64::from(self.gb) << 30);
+        let all = library.clips.iter().chain(&library.trash);
+        too_much.min(all.filter(|clip| !clip.favorite).map(|clip| clip.bytes).sum())
+    }
+}
+
+pub(super) fn limit_rows(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
+    let library = &state.snapshot.config.library;
+    let set = NewLimit { gb: library.limit_gb, delete_oldest: library.delete_oldest, asked: false };
+    let shown = state.pages.new_limit.unwrap_or(set);
+    let mut new = shown;
+    storage_limit_row(ui, state.used_storage_gb(), &mut new.gb);
+    divider(ui);
+    row(ui, "Delete oldest clips automatically", tr_ui("When the limit is reached. Favorites stay."), |ui| {
+        ui.add(Toggle::new(&mut new.delete_oldest, color::ACCENT_DEFAULT));
+    });
+    if new != shown {
+        state.pages.new_limit = Some(new);
+    }
+    take_new_limit(ui, state, now);
+}
+
+/// Asks first when clips would be deleted at once.
+fn take_new_limit(ui: &Ui, state: &mut RewarpUiState, now: f64) {
+    let Some(mut new) = state.pages.new_limit else { return };
+    // The slider is still being dragged.
+    if !new.asked && ui.input(|i| i.pointer.any_down()) {
+        return;
+    }
+    let deletes = new.deletes(&state.snapshot.library);
+    let answer = if deletes == 0 {
+        DialogOutcome::Confirmed
+    } else {
+        new.asked = true;
+        let gb = deletes as f64 / f64::from(1 << 30);
+        let used = state.used_storage_gb();
+        let about = format!("Your clips take {used:.1} GB and the limit is {} GB. The oldest {gb:.1} GB are deleted now. Favorites stay.", new.gb);
+        ConfirmDialog::new("storage_limit_ask", tr_ui("Delete your oldest clips now?"), &about)
+            .confirm(tr_ui("Delete clips"))
+            .cancel(tr_ui("Cancel"))
+            .destructive()
+            .show(ui.ctx())
+    };
+    state.pages.new_limit = (answer == DialogOutcome::Open).then_some(new);
+    if answer == DialogOutcome::Confirmed {
+        let library = &mut state.snapshot.config.library;
+        (library.limit_gb, library.delete_oldest) = (new.gb, new.delete_oldest);
+        commit(state, now);
+    }
+}
+
+fn storage_limit_row(ui: &mut Ui, used: f32, limit: &mut u32) {
+    let desc = if *limit == 0 {
         format!("{used:.1} GB {}", tr_ui("used. No limit."))
     } else {
         format!("{used:.1} GB {} {limit} GB", tr_ui("used of"))
     };
-    let mut v = if limit == 0 { 510.0 } else { (limit as f32).clamp(10.0, 500.0) };
-    let value = if limit == 0 { tr_ui("No limit").to_owned() } else { format!("{limit} GB") };
+    let mut v = if *limit == 0 { 510.0 } else { (*limit as f32).clamp(10.0, 500.0) };
+    let value = if *limit == 0 { tr_ui("No limit").to_owned() } else { format!("{limit} GB") };
     row(ui, "Storage limit", &desc, |ui| {
         kit::value_label(ui, &value, 72.0);
         if kit::slider(ui, "storage_limit", &mut v, 10.0..=510.0, 220.0) {
             let snapped = ((v / 10.0).round() as u32) * 10;
-            state.snapshot.config.library.limit_gb = if snapped >= 510 { 0 } else { snapped.clamp(10, 500) };
-            commit_soon(ui, state, now);
+            *limit = if snapped >= 510 { 0 } else { snapped.clamp(10, 500) };
         }
     });
-}
-
-pub(super) fn auto_delete_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
-    row(
-        ui,
-        "Delete oldest clips automatically",
-        tr_ui("When the limit is reached. Favorites stay."),
-        |ui| {
-            if ui.add(Toggle::new(&mut state.snapshot.config.library.delete_oldest, color::ACCENT_DEFAULT)).changed() {
-                commit(state, now);
-            }
-        },
-    );
 }
 
 #[derive(Default)]
