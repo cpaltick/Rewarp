@@ -173,13 +173,21 @@ pub enum Leaving {
 pub struct Trim {
     pub from: f32,
     pub to: f32,
+    /// The part that was copied or compressed: that one is not lost.
+    pub taken: Option<(f32, f32)>,
     /// Asks whether this clip may be replaced.
     pub ask_replace: Option<i64>,
 }
 
+impl Trim {
+    pub fn range(&self) -> (f32, f32) {
+        (self.from, self.to)
+    }
+}
+
 impl Default for Trim {
     fn default() -> Self {
-        Self { from: 0.0, to: 1.0, ask_replace: None }
+        Self { from: 0.0, to: 1.0, taken: None, ask_replace: None }
     }
 }
 

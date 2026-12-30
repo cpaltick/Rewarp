@@ -94,6 +94,35 @@ fn sounds_switched_off_are_not_asked_about() {
 }
 
 #[test]
+fn a_trim_that_was_copied_is_not_asked_about() {
+    let copied = || {
+        let mut v = Viewer::new();
+        v.trim();
+        v.state.viewer.trim.taken = Some((3.0, 15.0));
+        v
+    };
+    let mut v = copied();
+    v.key(Key::Escape);
+    assert_eq!((v.open_id(), v.state.viewer.ask_discard), (None, None));
+    let mut v = copied();
+    v.state.viewer.trim.to = 9.0;
+    v.key(Key::ArrowRight);
+    assert_eq!((v.open_id(), v.state.viewer.ask_discard), (Some(2), Some(Leaving::ForClip(3))));
+}
+
+#[test]
+fn fullscreen_closes_the_compress_card() {
+    let mut v = Viewer::new();
+    v.click(v.find("Compress").expect("the button"));
+    v.frame(vec![]);
+    assert!(v.state.viewer.compress_open && v.find("Compress and copy").is_some());
+    v.key(Key::F);
+    assert!(v.state.viewer.fullscreen && !v.state.viewer.compress_open);
+    v.click(ON_VIDEO);
+    assert_eq!(v.toggles, 1, "the click plays or pauses");
+}
+
+#[test]
 fn delete_goes_on_with_a_neighbour_and_ignores_a_held_key() {
     let mut v = Viewer::new();
     v.state.viewer.fullscreen = true;

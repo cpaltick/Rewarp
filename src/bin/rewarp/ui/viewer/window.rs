@@ -19,7 +19,7 @@ pub(super) fn render(state: &mut RewarpUiState, f: &ViewerFrame, l: &ModalLayout
         .constrain(false)
         .fade_in(false);
     let chosen = area.show(f.ctx, |ui| contents(ui, state, f, l)).inner;
-    pages::show_clip_menu(f.ctx, state, f.now_secs);
+    let chosen = chosen.or(pages::show_clip_menu(f.ctx, state, f.now_secs));
     // The clip menu may have taken the clip away already.
     chosen.filter(|_| state.viewer.clip == Some(f.clip.id))
 }

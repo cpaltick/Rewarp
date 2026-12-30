@@ -3,7 +3,16 @@
 
 use super::*;
 
-pub(super) fn render_fullscreen(state: &mut RewarpUiState, f: &ViewerFrame, l: &ModalLayout) {
+/// In and out. What is open over the clip has no place in the other view.
+pub(super) fn toggle(state: &mut RewarpUiState, f: &ViewerFrame) {
+    state.viewer.fullscreen = !state.viewer.fullscreen;
+    state.viewer.compress_open = false;
+    menus::close(f.ctx, state);
+    f.ctx.request_repaint();
+}
+
+/// Draws the fullscreen view and returns what was chosen in its menu.
+pub(super) fn render(state: &mut RewarpUiState, f: &ViewerFrame, l: &ModalLayout) -> Option<Action> {
     let ViewerFrame { ctx, clip, now_secs, .. } = *f;
     let ModalLayout { screen, ppp, .. } = *l;
     // The window is a pixel larger than the screen on one side.
@@ -44,5 +53,6 @@ pub(super) fn render_fullscreen(state: &mut RewarpUiState, f: &ViewerFrame, l: &
             crate::ui::pages::open_clip_menu(ctx, state, clip.id, at);
         }
     });
-    crate::ui::pages::show_clip_menu(ctx, state, now_secs);
+    let chosen = crate::ui::pages::show_clip_menu(ctx, state, now_secs);
+    chosen.filter(|_| state.viewer.clip == Some(clip.id))
 }

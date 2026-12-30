@@ -183,8 +183,6 @@ fn fullscreen_button(ui: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame, at
         (icons::FULLSCREEN, "Fullscreen (F)")
     };
     if icon_at(ui, "fullscreen", at, icon).on_hover_text(tr_ui(tip)).clicked() {
-        state.viewer.fullscreen = !state.viewer.fullscreen;
-        menus::close(f.ctx, state);
-        f.ctx.request_repaint();
+        fullscreen::toggle(state, f);
     }
 }
