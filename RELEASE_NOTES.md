@@ -8,8 +8,7 @@ Fixes for the player, the storage limit and the Microsoft Store version.
 - Message when your PC has no graphics driver
 
 ### Fixed
-- Player asking to discard changes after you turn off sounds
-- Player asking to discard a trim you already copied or compressed
+- Player asking to discard changes after you turn off sounds, copy or compress
 - Trims lost when saving, copying or compressing failed
 - Clips deleted when a new clips folder or an import is over your storage limit
 - Trim ignored by "Make a montage"
