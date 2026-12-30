@@ -343,9 +343,8 @@ pub fn merge_config(cfg: &mut AppConfig, b: &LibraryBackup) {
         }
     }
     cfg.library.real_files = b.real_files;
-    if b.trash_retention_days > 0 {
-        cfg.library.trash_days = b.trash_retention_days;
-    }
+    // Fewer days would delete clips at once that are in the Trash now.
+    cfg.library.trash_days = cfg.library.trash_days.max(b.trash_retention_days);
 }
 
 #[cfg(test)]
@@ -434,8 +433,13 @@ mod tests {
         assert_eq!(rel(Path::new("D:\\Clips"), "D:\\Clips\\Valorant\\a.mp4"), "Valorant/a.mp4");
         let mut cfg = AppConfig::default();
         cfg.library.folders = vec!["Mine".into()];
+        cfg.library.trash_days = 30;
         merge_config(&mut cfg, &back);
         assert_eq!(cfg.library.folders, vec!["Mine", "Aces", "Aces/Best"]);
+        assert_eq!(cfg.library.trash_days, 30, "what is in the Trash now stays as long as before");
+        cfg.library.trash_days = 1;
+        merge_config(&mut cfg, &back);
+        assert_eq!(cfg.library.trash_days, 5);
     }
 
     #[test]

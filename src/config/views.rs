@@ -68,6 +68,8 @@ impl AppConfig {
         fresh.library.trashed = kept.library.trashed;
         fresh.library.real_files = kept.library.real_files;
         fresh.library.by_game = kept.library.by_game;
+        // Fewer days would delete clips at once that are in the Trash now.
+        fresh.library.trash_days = fresh.library.trash_days.max(kept.library.trash_days);
         fresh.app.welcomed = kept.app.welcomed;
         fresh.replay.switch_like(&kept.replay);
         fresh.cloud = super::CloudSettings { new_clips_from: 0, ..kept.cloud };
@@ -165,6 +167,15 @@ mod tests {
             ..kept.clone()
         };
         assert_eq!(changed.reset(), kept);
+    }
+
+    #[test]
+    fn a_reset_deletes_nothing_from_the_trash() {
+        for (days, after) in [(1, 5), (5, 5), (30, 30)] {
+            let library = crate::config::LibrarySettings { trash_days: days, ..Default::default() };
+            let cfg = AppConfig { library, ..Default::default() };
+            assert_eq!(cfg.reset().library.trash_days, after);
+        }
     }
 
     #[test]
