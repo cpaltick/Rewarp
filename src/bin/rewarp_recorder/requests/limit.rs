@@ -30,8 +30,9 @@ pub(in super::super) struct Room {
     own: u64,
     /// The clips that are still to be deleted, as the user has agreed.
     agreed: HashSet<i64>,
-    /// The clips that were saved last, and what they were made of. They stay,
-    /// unless the user agrees to it later.
+    /// The clips that were saved, edited or brought back last, and what they were
+    /// made of. They stay until the next one is saved, unless the user agrees to
+    /// it.
     newest: Vec<i64>,
     /// Clips that are being edited right now. They stay too.
     in_use: Vec<i64>,
@@ -48,6 +49,9 @@ impl Room {
     /// agreed any more that it goes.
     pub(super) fn keep(&mut self, clip: i64) {
         self.agreed.remove(&clip);
+        if !self.newest.contains(&clip) {
+            self.newest.push(clip);
+        }
     }
 
     /// Whether clips are still coming in. If so, the limit is kept after that.
@@ -685,6 +689,22 @@ mod tests {
             core.wait_for_saves();
             assert_eq!((left(&core), limit(&core)), (vec![30, 25], (gb, stays_on)));
         }
+    }
+
+    #[test]
+    fn a_clip_that_was_brought_back_is_not_the_next_to_go() {
+        let core = recorder();
+        add(&core, &core.clips_folder(), 5);
+        core.hold().library.soft_delete_clip(1, 1).unwrap();
+        let shared = core.arc();
+        let coming = ComingIn::begin(&shared);
+        let new = save(&core, 2);
+        make_room(&core.arc(), &[new]);
+        assert!(set(&core, 34, true, &[1]).ok);
+        assert!(ask(&core, Request::Clip { id: 1, change: ClipChange::OutOfTrash }).ok);
+        drop(coming);
+        core.wait_for_saves();
+        assert_eq!((left(&core), limit(&core)), (vec![30, 2], (34, true)));
     }
 
     #[test]

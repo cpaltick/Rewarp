@@ -198,7 +198,14 @@ fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>
             list_missing = list.is_err();
             list.and(copy_newer(from, to, &STAYS))
         };
-        copied = counts.and_then(|_| marked.and(a_few_times(copy)));
+        copied = match counts {
+            Ok(_) => marked.and(a_few_times(copy)),
+            Err(e) => {
+                // Until the next start this one changes its own list.
+                list_missing |= has_newer_list(from, to);
+                Err(e)
+            }
+        };
     }
     let there = mark.exists();
     if still_there.is_none() {
@@ -226,11 +233,16 @@ fn changed(file: &Path) -> Option<SystemTime> {
     fs::metadata(file).and_then(|about| about.modified()).ok()
 }
 
+/// Whether the list of clips in `from` was changed after the one in `to`.
+fn has_newer_list(from: &Path, to: &Path) -> bool {
+    let last_change = |dir: &Path| LIST.iter().filter_map(|name| changed(&dir.join(name))).max();
+    last_change(from) > last_change(to)
+}
+
 /// The newer list of clips counts, or that of the website version `anyway`. Its
 /// files only fit each other, so the old ones go when the new ones are there.
 fn copy_list(from: &Path, to: &Path, anyway: bool) -> io::Result<()> {
-    let last_change = |dir: &Path| LIST.iter().filter_map(|name| changed(&dir.join(name))).max();
-    if !from.join(LIST[0]).exists() || !anyway && last_change(from) <= last_change(to) {
+    if !from.join(LIST[0]).exists() || !anyway && !has_newer_list(from, to) {
         return Ok(());
     }
     let files = LIST.iter().map(|name| (from.join(name), to.join(name))).filter(|(from, _)| from.exists());
@@ -651,23 +663,27 @@ mod tests {
 
     #[test]
     fn settings_that_cannot_be_read_are_looked_at_again() {
-        let root = TestDir::new("store-unread");
-        let (from, to) = (root.join("Rewarp"), root.join("LocalState"));
-        for (dir, name, day) in [(&from, "website", 2), (&to, "store", 1)] {
-            fs::create_dir_all(dir).unwrap();
-            write_at(&dir.join("settings.toml"), "app.welcomed = true", day);
-            write_at(&dir.join("clips.db"), name, day);
+        for (website_used, counts) in [(2, "website"), (0, "store, later")] {
+            let root = TestDir::new("store-unread");
+            let (from, to) = (root.join("Rewarp"), root.join("LocalState"));
+            for (dir, name, day) in [(&from, "website", website_used), (&to, "store", 1)] {
+                fs::create_dir_all(dir).unwrap();
+                write_at(&dir.join("settings.toml"), "app.welcomed = true", day);
+                write_at(&dir.join("clips.db"), name, day);
+            }
+            let list = || fs::read_to_string(to.join("clips.db")).unwrap();
+            for still_there in [Some(true), None] {
+                let open = || fs::File::options().read(true).share_mode(0).open(from.join("settings.toml"));
+                let held = crate::library::rights::when_free(open).unwrap();
+                let error = take_over(&from, &to, still_there).1.unwrap_err().to_string();
+                drop(held);
+                assert!(error.contains("settings.toml") && to.join(TAKING_OVER).exists() && list() == "store", "{error}");
+            }
+            // Until the next start this one is used.
+            write_at(&to.join("clips.db"), "store, later", 3);
+            take_over(&from, &to, None).1.unwrap();
+            assert_eq!((to.join(TAKING_OVER).exists(), list().as_str()), (false, counts));
         }
-        let list = || fs::read_to_string(to.join("clips.db")).unwrap();
-        for still_there in [Some(true), None] {
-            let open = || fs::File::options().read(true).share_mode(0).open(from.join("settings.toml"));
-            let held = crate::library::rights::when_free(open).unwrap();
-            let error = take_over(&from, &to, still_there).1.unwrap_err().to_string();
-            drop(held);
-            assert!(error.contains("settings.toml") && to.join(TAKING_OVER).exists() && list() == "store", "{error}");
-        }
-        take_over(&from, &to, None).1.unwrap();
-        assert!(!to.join(TAKING_OVER).exists() && list() == "website");
     }
 
     /// Writes a file that was changed on that day.
