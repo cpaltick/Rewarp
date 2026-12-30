@@ -460,6 +460,7 @@ mod tests {
     use std::os::windows::fs::OpenOptionsExt;
 
     use super::*;
+    use crate::library::ClipLibrary;
     use crate::test_dir::TestDir;
 
     #[test]
@@ -564,6 +565,27 @@ mod tests {
         copy_list(&from, &to, false).unwrap();
         assert_eq!(read(), LIST.map(|file| format!("{file} 2")));
         assert_eq!(fs::read_dir(&to).unwrap().count(), LIST.len(), "nothing is left over");
+    }
+
+    /// The window can be opened while the recorder of this version runs.
+    #[test]
+    fn a_list_that_is_open_is_not_replaced() {
+        let root = TestDir::new("store-list-open");
+        let (from, to) = (root.join("Rewarp"), root.join("LocalState"));
+        for dir in [&from, &to] {
+            fs::create_dir_all(dir).unwrap();
+            drop(ClipLibrary::open(&dir.join(LIST[0])).unwrap());
+        }
+        let open = ClipLibrary::open(&to.join(LIST[0])).unwrap();
+        let clip = root.join("a.mp4");
+        let meta = crate::remuxer::Mp4Metadata { duration_secs: 1.0, width: 2, height: 2, fps: 1, codec: "HEVC".into(), track_count: 1 };
+        open.register_clip(&clip, &root, "a", "Quake", &meta, 1).unwrap();
+        assert!(copy_list(&from, &to, true).is_err());
+        drop(open);
+        let clips = || ClipLibrary::open(&to.join(LIST[0])).unwrap().list_active_clips().unwrap().len();
+        assert_eq!(clips(), 1);
+        copy_list(&from, &to, true).unwrap();
+        assert_eq!(clips(), 0);
     }
 
     #[test]
