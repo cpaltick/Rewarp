@@ -246,7 +246,7 @@ impl RewarpUiState {
 
     /// There is no file of it. If the clip was closed in the meantime, it opens
     /// again.
-    fn keep_trim(&mut self, trim: Option<TrimEdit>) {
+    pub(super) fn keep_trim(&mut self, trim: Option<TrimEdit>) {
         let Some(trim) = trim else { return };
         if self.viewer.clip != Some(trim.id) {
             self.open_again(trim);

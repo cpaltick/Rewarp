@@ -612,9 +612,7 @@ impl RewarpUiState {
             // The change is already on screen but did not happen. The recorder
             // sees no news in that, so ask for its lists explicitly.
             self.recorder.needs_full_lists = true;
-            if answer.edit.is_some() {
-                self.recorder.not_saved = answer.edit;
-            }
+            self.keep_trim(answer.edit);
         }
         if let Some(snapshot) = response.state {
             // An older snapshot would undo what is already shown.

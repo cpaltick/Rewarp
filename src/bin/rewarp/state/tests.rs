@@ -508,7 +508,9 @@ fn an_edit_that_was_not_saved_opens_again() {
         state.snapshot.library.clips = vec![clip(7, 1, 20.0), clip(8, 1, 20.0)];
         state.dispatch_ipc(Request::SaveEdit(edit.clone()), 0.0);
         state.dispatch_ipc(Request::Record, 0.0);
-        state.viewer.clip = busy_with;
+        if let Some(id) = busy_with {
+            state.reset_viewer_for(&clip(id, 1, 20.0), 0.0);
+        }
         let reply = Reply { ok, message: Some("The clip is in use".into()), ..Default::default() };
         recorder.answer(&recorder.next(), reply);
         // This was refused as well before the window looked.
@@ -524,6 +526,8 @@ fn an_edit_that_was_not_saved_opens_again() {
     assert_eq!(answered(true, None).viewer.clip, None);
     let busy = answered(false, Some(8));
     assert_eq!((busy.viewer.clip, busy.viewer.trim.from), (Some(8), 0.0), "another clip was opened");
+    let again = answered(false, Some(7));
+    assert_eq!((again.viewer.trim.range(), again.viewer.muted_tracks.as_slice()), ((3.0, 9.0), [1].as_slice()), "it was open again");
 }
 
 #[test]
