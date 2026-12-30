@@ -2,8 +2,6 @@
 
 <p><img src="docs/images/banner.png" alt="Rewarp: clip your games, cut them, share them" width="100%" /></p>
 
-<a href="https://apps.microsoft.com/detail/9PHSC4N4824L"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get Rewarp from the Microsoft Store" width="260" /></a>
-
 **A fast, lightweight game clipper for Windows, written in Rust.**<br />
 No account. No ads. No tracking.
 
@@ -12,6 +10,8 @@ No account. No ads. No tracking.
 <a href="https://discord.gg/jTRsPrsqxh"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&labelColor=1c1c1f&logo=discord&logoColor=white" alt="Join the Discord" height="30" /></a><br />
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-3a3a40?style=for-the-badge&labelColor=1c1c1f" alt="License: GPL v3" height="30" /></a>
 <a href="https://github.com/reqonn/Rewarp"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2Freqonn%2FRewarp&query=%24.stargazers_count&style=for-the-badge&labelColor=1c1c1f&label=Star%20on%20GitHub&color=b6f03c&logo=github&logoColor=white" alt="Star on GitHub" height="30" /></a>
+
+<a href="https://apps.microsoft.com/detail/9PHSC4N4824L"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get Rewarp from the Microsoft Store" width="260" /></a>
 
 </div>
 
@@ -65,25 +65,16 @@ Watch, trim and share.
 
 You need Windows 11 and a graphics card from NVIDIA, AMD or Intel.
 
-<details>
-<summary><b>Windows shows a warning for the Setup file</b></summary>
-<br />
+[All releases](https://github.com/reqonn/Rewarp/releases) · [Virus scans](https://github.com/reqonn/Rewarp/releases/latest) · [Website](https://rewarp.app) · [Get help](https://discord.gg/jTRsPrsqxh)
 
-The Setup file is not signed. Choose **More info**, then **Run anyway**.
-Every [release](https://github.com/reqonn/Rewarp/releases/latest) has a VirusTotal scan you can check.
+If Windows shows a warning for the Setup file, choose **More info**, then **Run anyway**.
 
-</details>
-
-<details>
-<summary><b>Switch from the Setup version to the Store version</b></summary>
-<br />
+### Switch to the Store version
 
 1. Remove Rewarp in the Windows settings. Choose **Yes** when it asks to keep your settings.
 2. Install Rewarp from the [Microsoft Store](https://apps.microsoft.com/detail/9PHSC4N4824L) and open it.
 
 Your clips and settings are still there.
-
-</details>
 
 ## Keys
 
