@@ -1,13 +1,9 @@
 <div align="center">
 
-<img src="assets/logo/rewarp-app-icon.svg" alt="Rewarp icon" width="96" />
-
-# Rewarp
+<img src="docs/images/banner.png" alt="Rewarp: Clip your games. Cut them. Share them." width="100%" />
 
 **A fast, lightweight game clipper for Windows, written in Rust.**<br />
 No account. No ads. No tracking.
-
-<img src="docs/images/banner.png" alt="Clip your games. Cut them. Share them." width="100%" />
 
 <a href="https://github.com/reqonn/Rewarp/releases/latest"><img src="https://img.shields.io/github/v/release/reqonn/Rewarp?style=for-the-badge&labelColor=1c1c1f&label=Setup&color=3a3a40" alt="Setup file of the latest version" height="30" /></a>
 <a href="https://rewarp.app"><img src="https://img.shields.io/badge/Website-rewarp.app-3a3a40?style=for-the-badge&labelColor=1c1c1f" alt="Website: rewarp.app" height="30" /></a>
