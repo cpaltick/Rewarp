@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::time::{Duration, SystemTime};
 
 use windows::core::{h, w, PCWSTR, PWSTR};
 use windows::ApplicationModel::{StartupTask, StartupTaskState};
@@ -34,13 +35,20 @@ const WEBSITE_KEYS: [&str; 2] = [
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Rewarp_is1",
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Rewarp",
 ];
-/// There until Rewarp from the Store is used for the first time.
-const NOT_USED_YET: &str = "from_website";
+/// There until the website version is gone and everything of it is taken over.
+const TAKING_OVER: &str = "from_website";
 /// Stands in that file when the website version did not start with Windows.
 const NOT_WITH_WINDOWS: &str = "not with windows";
+/// Stands in it when this version was used before. It starts with Windows or
+/// not, as somebody has set it here.
+const USED_BEFORE: &str = "used before";
+/// The list of clips: its file, and what was changed since that was written.
+const LIST: [&str; 2] = ["clips.db", "clips.db-wal"];
 /// Not worth moving: logs, old installers, videos made for the clipboard and
-/// what the replay holds.
-const STAYS: [&str; 6] = ["logs", "updates", "exports", "replay", "clips.db-shm", NOT_USED_YET];
+/// what the replay holds. The list goes on its own.
+const STAYS: [&str; 8] = ["logs", "updates", "exports", "replay", LIST[0], LIST[1], "clips.db-shm", TAKING_OVER];
+/// At sign-in the recorder of the website version may start later than ours.
+const WEBSITE_STARTS_WITHIN: Duration = Duration::from_secs(30);
 
 /// The name Windows knows the package by; `None` for the website version.
 pub(crate) fn family() -> Option<&'static str> {
@@ -72,26 +80,41 @@ pub fn data_dir() -> Option<PathBuf> {
 pub fn is_ready() -> bool {
     let Some(own) = data_dir() else { return true };
     let website = Website::find();
-    if AppConfig::exists_in(&own) && !own.join(NOT_USED_YET).exists() {
-        return website.is_none();
+    if website.is_none() && AppConfig::exists_in(&own) && !own.join(TAKING_OVER).exists() {
+        return true;
     }
     if let Some(roaming) = std::env::var_os("APPDATA") {
         let still_there = website.as_ref().map(Website::starts_with_windows);
-        match take_over(&Path::new(&roaming).join("Rewarp"), &own, still_there) {
-            Ok(Some(with_windows)) if website.is_none() => {
-                log::info("store", "settings and clips of the website version taken over");
-                // The package does so by itself.
-                if !with_windows {
-                    if let Err(e) = start_with_windows(false) {
-                        log::warn("store", &e);
-                    }
+        let (with_windows, copied) = take_over(&Path::new(&roaming).join("Rewarp"), &own, still_there);
+        if let Err(e) = copied {
+            log::warn("store", &format!("not everything of the website version could be taken over: {e}"));
+        }
+        if let (Some(with_windows), None) = (with_windows, &website) {
+            log::info("store", "settings and clips of the website version taken over");
+            // The package does so by itself.
+            if !with_windows {
+                if let Err(e) = start_with_windows(false) {
+                    log::warn("store", &e);
                 }
             }
-            Ok(_) => {}
-            Err(e) => log::warn("store", &format!("the settings of the website version could not be taken over: {e}")),
         }
     }
     website.is_none()
+}
+
+/// For the recorder, which may not go on beside the website version. That one
+/// records if it starts with Windows as well. If it does not, nobody would
+/// notice that nothing is recorded, so the window opens and asks.
+pub fn ask_if_nothing_records() {
+    log::info("store", "not started: the website version is still installed");
+    std::thread::sleep(WEBSITE_STARTS_WITHIN);
+    if ipc::is_recorder_running() || Website::find().is_none() {
+        return;
+    }
+    let window = std::env::current_exe().and_then(|me| Command::new(me.with_file_name("rewarp.exe")).spawn());
+    if let Err(e) = window {
+        log::warn("store", &format!("the window could not be started: {e}"));
+    }
 }
 
 /// The version from the website, while it is installed.
@@ -130,29 +153,58 @@ fn is_inno_setup(remover: &Path) -> bool {
 
 /// Copies the data of the website version. While that is `still_there` (and
 /// starts with Windows or not) the next start copies once more. Removing it may
-/// delete its data; then what was copied before stays. Gives back whether it
-/// started with Windows, or `None` if there was nothing to copy.
-fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> io::Result<Option<bool>> {
-    let mark = to.join(NOT_USED_YET);
-    // Once it is gone only the mark knows.
-    let noted = || !fs::read_to_string(&mark).is_ok_and(|text| text == NOT_WITH_WINDOWS);
-    let with_windows = still_there.unwrap_or_else(noted);
+/// delete its data; then what was copied before stays. Gives back whether this
+/// one is to start with Windows, or `None` if there was nothing to copy.
+fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>, io::Result<()>) {
+    const MORE_TRIES: u32 = 2;
+    let mark = to.join(TAKING_OVER);
+    // Once that version is gone only the mark knows.
+    let noted = fs::read_to_string(&mark).ok();
+    let used = noted.as_deref().map_or_else(|| AppConfig::exists_in(to), |text| text == USED_BEFORE);
+    let with_windows = used || still_there.unwrap_or(noted.as_deref() != Some(NOT_WITH_WINDOWS));
+    // One that was only installed has newer settings, but nobody chose them.
+    let set_up = || AppConfig::load_from_dir(from).app.welcomed;
     let mut copied = Ok(());
-    if AppConfig::exists_in(from) {
-        fs::create_dir_all(to)?;
-        fs::write(&mark, if with_windows { "" } else { NOT_WITH_WINDOWS })?;
-        // One of an earlier copy would not fit the new list of clips.
-        remove_if_there(&to.join("clips.db-wal"))?;
-        remove_if_there(&to.join("clips.db-shm"))?;
-        // Whatever it could not copy: a later copy would undo what is changed
-        // here once this one is used.
-        copied = copy_all(from, to, &STAYS);
+    if AppConfig::exists_in(from) && (!used || set_up()) {
+        let note = if used {
+            USED_BEFORE
+        } else if with_windows {
+            ""
+        } else {
+            NOT_WITH_WINDOWS
+        };
+        let marked = fs::create_dir_all(to).and_then(|()| fs::write(&mark, note));
+        let copy = || copy_list(from, to).and(copy_newer(from, to, &STAYS));
+        copied = copy();
+        // A virus scanner may hold on to a file for a moment.
+        for _ in 0..MORE_TRIES {
+            if copied.is_err() {
+                std::thread::sleep(Duration::from_millis(100));
+                copied = copy();
+            }
+        }
+        copied = marked.and(copied);
     }
     let there = mark.exists();
     if still_there.is_none() {
-        remove_if_there(&mark)?;
+        copied = copied.and(remove_if_there(&mark));
     }
-    copied.map(|()| there.then_some(with_windows))
+    (there.then_some(with_windows), copied)
+}
+
+fn changed(file: &Path) -> Option<SystemTime> {
+    fs::metadata(file).and_then(|about| about.modified()).ok()
+}
+
+/// The newer list of clips counts. Its files only fit each other.
+fn copy_list(from: &Path, to: &Path) -> io::Result<()> {
+    let last_change = |dir: &Path| LIST.iter().filter_map(|name| changed(&dir.join(name))).max();
+    if last_change(from) <= last_change(to) {
+        return Ok(());
+    }
+    remove_if_there(&to.join(LIST[1]))?;
+    remove_if_there(&to.join("clips.db-shm"))?;
+    LIST.iter().map(|name| (from.join(name), to.join(name))).filter(|(from, _)| from.exists()).try_for_each(|(from, to)| replace(&from, &to))
 }
 
 fn remove_if_there(file: &Path) -> io::Result<()> {
@@ -162,9 +214,22 @@ fn remove_if_there(file: &Path) -> io::Result<()> {
     }
 }
 
-/// A file that cannot be copied does not keep the others from it. The error is
-/// that of the first one.
-fn copy_all(from: &Path, to: &Path, skip: &[&str]) -> io::Result<()> {
+/// In two steps: Windows does not overwrite a hidden file, and nobody ever finds
+/// half of one.
+fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    let mut fresh = to.as_os_str().to_owned();
+    fresh.push(format!(".{}.new", std::process::id()));
+    let result = fs::copy(from, &fresh).and_then(|_| fs::rename(&fresh, to));
+    if result.is_err() {
+        let _ = fs::remove_file(&fresh);
+    }
+    result.map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", from.display())))
+}
+
+/// Copies what is not there yet or was changed later: whichever version was used
+/// last has the right settings. A file that cannot be copied does not keep the
+/// others from it. The error is that of the first one.
+fn copy_newer(from: &Path, to: &Path, skip: &[&str]) -> io::Result<()> {
     fs::create_dir_all(to)?;
     let mut result = Ok(());
     for entry in fs::read_dir(from)? {
@@ -175,9 +240,13 @@ fn copy_all(from: &Path, to: &Path, skip: &[&str]) -> io::Result<()> {
             }
             let (path, target) = (entry.path(), to.join(&name));
             if entry.file_type()?.is_dir() {
-                return copy_all(&path, &target, &[]);
+                return copy_newer(&path, &target, &[]);
             }
-            fs::copy(&path, target).map(drop).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+            // A copy keeps the time of the file.
+            if changed(&target).is_some_and(|there| changed(&path) <= Some(there)) {
+                return Ok(());
+            }
+            replace(&path, &target)
         };
         result = result.and(entry.and_then(copy));
     }
@@ -361,44 +430,113 @@ mod tests {
     fn one_bad_file_does_not_stop_the_copy() {
         let root = TestDir::new("store-bad-file");
         let (from, to) = (root.join("Rewarp"), root.join("LocalState"));
+        const LATER: u64 = 40_000;
         for folder in ["edits", "replay", "sounds"] {
             fs::create_dir_all(from.join(folder)).unwrap();
-            fs::write(from.join(folder).join("1"), "x").unwrap();
+            write_at(&from.join(folder).join("1"), "x", LATER);
         }
         for file in ["clips.db", "settings.toml", "zz.json"] {
-            fs::write(from.join(file), "x").unwrap();
+            write_at(&from.join(file), "x", LATER);
         }
         // Folders of these names are in the way.
         fs::create_dir_all(to.join("clips.db")).unwrap();
         fs::create_dir_all(to.join("edits").join("1")).unwrap();
-        let error = take_over(&from, &to, None).unwrap_err().to_string();
-        assert!(error.contains("clips.db") || error.contains("edits"), "{error}");
+        let (with_windows, copied) = take_over(&from, &to, None);
+        let error = copied.unwrap_err().to_string();
+        assert!(error.contains("clips.db"), "{error}");
         assert!(to.join("settings.toml").is_file() && to.join("zz.json").is_file() && to.join("sounds/1").is_file());
         assert!(!to.join("replay").exists(), "what the replay holds stays");
-        assert!(!to.join(NOT_USED_YET).exists(), "it is not copied over later changes");
+        assert!(with_windows == Some(true) && !to.join(TAKING_OVER).exists(), "it goes on without it");
+        let left = |dir: &Path| fs::read_dir(dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".new"));
+        assert!(!left(&to) && !left(&to.join("edits")), "no half files");
     }
 
     #[test]
     fn data_is_copied_until_the_website_version_is_gone() {
         let root = TestDir::new("store-take-over");
         let (from, to) = (root.join("Rewarp"), root.join("LocalState"));
-        assert_eq!(take_over(&from, &to, None).unwrap(), None, "nothing to copy");
-        fs::create_dir_all(from.join("edits")).unwrap();
-        fs::create_dir_all(from.join("logs")).unwrap();
-        for (file, text) in [("settings.toml", "1"), ("clips.db", "a"), ("clips.db-wal", "b"), ("logs/rewarp.log", "c"), ("edits/1.json", "d")] {
-            fs::write(from.join(file), text).unwrap();
+        let copy = |still_there| {
+            let (with_windows, copied) = take_over(&from, &to, still_there);
+            copied.unwrap();
+            with_windows
+        };
+        assert_eq!(copy(None), None, "nothing to copy");
+        for folder in ["edits", "logs"] {
+            fs::create_dir_all(from.join(folder)).unwrap();
         }
-        assert_eq!(take_over(&from, &to, Some(true)).unwrap(), Some(true));
-        assert!(to.join(NOT_USED_YET).exists() && to.join("edits/1.json").exists() && !to.join("logs").exists());
-        // It was used once more, and closed properly.
-        fs::write(from.join("settings.toml"), "2").unwrap();
+        for (file, text) in [("clips.db", "a"), ("clips.db-wal", "b"), ("logs/rewarp.log", "c"), ("edits/1.json", "d")] {
+            write_at(&from.join(file), text, 1);
+        }
+        let mut settings = AppConfig::default();
+        settings.library.folder = root.join("clips").to_string_lossy().into_owned();
+        settings.save_to_dir(&from).unwrap();
+        assert_eq!(copy(Some(true)), Some(true));
+        assert!(to.join(TAKING_OVER).exists() && to.join("edits/1.json").exists() && !to.join("logs").exists());
+        // It was used once more, and closed properly. One of its two settings
+        // files is hidden.
+        settings.library.limit_gb = 70;
+        settings.save_to_dir(&from).unwrap();
         fs::remove_file(from.join("clips.db-wal")).unwrap();
-        assert_eq!(take_over(&from, &to, Some(false)).unwrap(), Some(false));
-        assert_eq!(fs::read_to_string(to.join("settings.toml")).unwrap(), "2");
-        assert!(!to.join("clips.db-wal").exists());
+        write_at(&from.join("clips.db"), "ab", 2);
+        assert_eq!(copy(Some(false)), Some(false));
+        for file in ["settings.toml", "settings.json"] {
+            assert_eq!(fs::read_to_string(to.join(file)).unwrap(), fs::read_to_string(from.join(file)).unwrap(), "{file}");
+        }
+        assert!(!to.join("clips.db-wal").exists() && fs::read_to_string(to.join("clips.db")).unwrap() == "ab");
         // Its data went with it: the last copy counts.
         fs::remove_dir_all(&from).unwrap();
-        assert_eq!(take_over(&from, &to, None).unwrap(), Some(false), "it did not start with Windows");
-        assert!(to.join("settings.toml").exists() && !to.join(NOT_USED_YET).exists());
+        assert_eq!(copy(None), Some(false), "it did not start with Windows");
+        assert!(to.join("settings.toml").exists() && !to.join(TAKING_OVER).exists());
+    }
+
+    /// Writes a file that was changed on that day.
+    fn write_at(file: &Path, text: &str, day: u64) {
+        fs::write(file, text).unwrap();
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(day * 86400);
+        fs::File::options().write(true).open(file).unwrap().set_modified(time).unwrap();
+    }
+
+    #[test]
+    fn whichever_version_was_used_last_counts() {
+        let root = TestDir::new("store-both-used");
+        let (from, to) = (root.join("Rewarp"), root.join("LocalState"));
+        for dir in [&from, &to] {
+            fs::create_dir_all(dir.join("edits")).unwrap();
+        }
+        let now = |file: &str| fs::read_to_string(to.join(file)).unwrap_or_default();
+        const SET_UP: &str = "app.welcomed = true";
+        // The Store version was used too, and had the clips last.
+        for (file, theirs, day, ours, our_day) in [
+            ("settings.toml", SET_UP, 5, "store", 3),
+            ("clips.db", "website", 5, "store", 2),
+            ("clips.db-wal", "website", 5, "store", 6),
+            ("edits/1.json", "website", 1, "store", 4),
+        ] {
+            write_at(&from.join(file), theirs, day);
+            write_at(&to.join(file), ours, our_day);
+        }
+        write_at(&from.join("edits/2.json"), "website", 1);
+        let (with_windows, copied) = take_over(&from, &to, Some(false));
+        copied.unwrap();
+        assert_eq!(with_windows, Some(true), "that is set in this one already");
+        assert_eq!((now("settings.toml"), now("edits/1.json"), now("edits/2.json")), (SET_UP.into(), "store".into(), "website".into()));
+        assert_eq!((now("clips.db"), now("clips.db-wal")), ("store".into(), "store".into()), "they belong together");
+
+        // Before it is removed, the website version changes the list once more.
+        write_at(&from.join("clips.db"), "website 2", 7);
+        fs::remove_file(from.join("clips.db-wal")).unwrap();
+        write_at(&to.join("clips.db-shm"), "store", 6);
+        let (with_windows, copied) = take_over(&from, &to, None);
+        copied.unwrap();
+        assert_eq!((with_windows, now("clips.db").as_str()), (Some(true), "website 2"));
+        assert!(!to.join("clips.db-wal").exists() && !to.join("clips.db-shm").exists() && !to.join(TAKING_OVER).exists());
+
+        // Installed anew and never set up.
+        write_at(&from.join("settings.toml"), "app.welcomed = false", 9);
+        write_at(&from.join("clips.db"), "empty", 9);
+        for still_there in [Some(true), None] {
+            assert!(matches!(take_over(&from, &to, still_there), (None, Ok(()))));
+        }
+        assert_eq!((now("settings.toml"), now("clips.db")), (SET_UP.into(), "website 2".into()));
     }
 }
