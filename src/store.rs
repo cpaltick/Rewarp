@@ -39,9 +39,12 @@ const WEBSITE_KEYS: [&str; 2] = [
 const TAKING_OVER: &str = "from_website";
 /// Stands in that file when the website version did not start with Windows.
 const NOT_WITH_WINDOWS: &str = "not with windows";
-/// Stands in it when this version was used before. It starts with Windows or
-/// not, as somebody has set it here.
+/// Stands in it when this version was used before, or only files are missing. It
+/// starts with Windows or not, as somebody has set it here.
 const USED_BEFORE: &str = "used before";
+/// There once the user has decided to keep the website version. From then on
+/// only opening this one by hand asks.
+const WEBSITE_KEPT: &str = "website_kept";
 /// The list of clips: its file, and what was changed since that was written.
 const LIST: [&str; 2] = ["clips.db", "clips.db-wal"];
 /// Not worth moving: logs, old installers, videos made for the clipboard and
@@ -80,8 +83,12 @@ pub fn data_dir() -> Option<PathBuf> {
 pub fn is_ready() -> bool {
     let Some(own) = data_dir() else { return true };
     let website = Website::find();
-    if website.is_none() && AppConfig::exists_in(&own) && !own.join(TAKING_OVER).exists() {
-        return true;
+    if website.is_none() {
+        // For the next time that both are there.
+        let _ = remove_if_there(&own.join(WEBSITE_KEPT));
+        if AppConfig::exists_in(&own) && !own.join(TAKING_OVER).exists() {
+            return true;
+        }
     }
     if let Some(roaming) = std::env::var_os("APPDATA") {
         let still_there = website.as_ref().map(Website::starts_with_windows);
@@ -107,6 +114,9 @@ pub fn is_ready() -> bool {
 /// notice that nothing is recorded, so the window opens and asks.
 pub fn ask_if_nothing_records() {
     log::info("store", "not started: the website version is still installed");
+    if data_dir().is_some_and(|own| own.join(WEBSITE_KEPT).exists()) {
+        return;
+    }
     std::thread::sleep(WEBSITE_STARTS_WITHIN);
     if ipc::is_recorder_running() || Website::find().is_none() {
         return;
@@ -187,7 +197,11 @@ fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>
     }
     let there = mark.exists();
     if still_there.is_none() {
-        copied = copied.and(remove_if_there(&mark));
+        copied = match copied {
+            Ok(()) => remove_if_there(&mark),
+            // The next start copies what is missing.
+            Err(e) => fs::write(&mark, USED_BEFORE).and(Err(e)),
+        };
     }
     (there.then_some(with_windows), copied)
 }
@@ -196,15 +210,18 @@ fn changed(file: &Path) -> Option<SystemTime> {
     fs::metadata(file).and_then(|about| about.modified()).ok()
 }
 
-/// The newer list of clips counts. Its files only fit each other.
+/// The newer list of clips counts. Its files only fit each other, so the old
+/// ones go when the new ones are there.
 fn copy_list(from: &Path, to: &Path) -> io::Result<()> {
     let last_change = |dir: &Path| LIST.iter().filter_map(|name| changed(&dir.join(name))).max();
     if last_change(from) <= last_change(to) {
         return Ok(());
     }
+    let files = LIST.iter().map(|name| (from.join(name), to.join(name))).filter(|(from, _)| from.exists());
+    let fresh = files.map(|(from, to)| Fresh::copy(&from, &to)).collect::<io::Result<Vec<_>>>()?;
     remove_if_there(&to.join(LIST[1]))?;
     remove_if_there(&to.join("clips.db-shm"))?;
-    LIST.iter().map(|name| (from.join(name), to.join(name))).filter(|(from, _)| from.exists()).try_for_each(|(from, to)| replace(&from, &to))
+    fresh.iter().try_for_each(Fresh::put)
 }
 
 fn remove_if_there(file: &Path) -> io::Result<()> {
@@ -214,16 +231,36 @@ fn remove_if_there(file: &Path) -> io::Result<()> {
     }
 }
 
-/// In two steps: Windows does not overwrite a hidden file, and nobody ever finds
-/// half of one.
-fn replace(from: &Path, to: &Path) -> io::Result<()> {
-    let mut fresh = to.as_os_str().to_owned();
-    fresh.push(format!(".{}.new", std::process::id()));
-    let result = fs::copy(from, &fresh).and_then(|_| fs::rename(&fresh, to));
-    if result.is_err() {
-        let _ = fs::remove_file(&fresh);
+/// A copy that is put in place of a file in a second step: Windows does not
+/// overwrite a hidden file, and nobody ever finds half of one.
+struct Fresh {
+    copy: PathBuf,
+    to: PathBuf,
+}
+
+impl Fresh {
+    fn copy(from: &Path, to: &Path) -> io::Result<Self> {
+        let mut copy = to.as_os_str().to_owned();
+        copy.push(format!(".{}.new", std::process::id()));
+        let fresh = Self { copy: copy.into(), to: to.to_owned() };
+        fs::copy(from, &fresh.copy).map_err(|e| about(from, &e))?;
+        Ok(fresh)
     }
-    result.map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", from.display())))
+
+    fn put(&self) -> io::Result<()> {
+        fs::rename(&self.copy, &self.to).map_err(|e| about(&self.to, &e))
+    }
+}
+
+impl Drop for Fresh {
+    fn drop(&mut self) {
+        // There only if it could not be used.
+        let _ = fs::remove_file(&self.copy);
+    }
+}
+
+fn about(file: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", file.display()))
 }
 
 /// Copies what is not there yet or was changed later: whichever version was used
@@ -246,7 +283,7 @@ fn copy_newer(from: &Path, to: &Path, skip: &[&str]) -> io::Result<()> {
             if changed(&target).is_some_and(|there| changed(&path) <= Some(there)) {
                 return Ok(());
             }
-            replace(&path, &target)
+            Fresh::copy(&path, &target)?.put()
         };
         result = result.and(entry.and_then(copy));
     }
@@ -262,6 +299,7 @@ pub fn replace_the_website_version() -> bool {
         let Some(remover) = Website::find().and_then(|website| website.remover) else { break };
         let question = w!("Rewarp from the website is still installed. Remove it and use the one from the Microsoft Store? Your clips and settings stay.");
         if message(question, MB_YESNO | MB_ICONQUESTION) != IDYES.0 {
+            keep_the_website_version();
             return false;
         }
         // It closes Rewarp, and without questions the settings stay.
@@ -278,9 +316,17 @@ pub fn replace_the_website_version() -> bool {
             w!("Rewarp from the website is still installed. In the Windows settings, remove the one by reqonn and keep your settings. Then open Rewarp again."),
             MB_OK | MB_ICONINFORMATION,
         );
+        keep_the_website_version();
         open(INSTALLED_APPS);
     }
     false
+}
+
+fn keep_the_website_version() {
+    let Some(own) = data_dir() else { return };
+    if let Err(e) = fs::create_dir_all(&own).and_then(|()| fs::write(own.join(WEBSITE_KEPT), "")) {
+        log::warn("store", &format!("it will ask again at the next sign-in: {e}"));
+    }
 }
 
 fn message(text: PCWSTR, kind: MESSAGEBOX_STYLE) -> i32 {
@@ -388,6 +434,8 @@ pub fn may_hide_border() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
+
     use super::*;
     use crate::test_dir::TestDir;
 
@@ -435,9 +483,12 @@ mod tests {
             fs::create_dir_all(from.join(folder)).unwrap();
             write_at(&from.join(folder).join("1"), "x", LATER);
         }
-        for file in ["clips.db", "settings.toml", "zz.json"] {
+        for file in ["clips.db", "zz.json"] {
             write_at(&from.join(file), "x", LATER);
         }
+        let mut settings = AppConfig::default();
+        settings.app.welcomed = true;
+        settings.save_to_dir(&from).unwrap();
         // Folders of these names are in the way.
         fs::create_dir_all(to.join("clips.db")).unwrap();
         fs::create_dir_all(to.join("edits").join("1")).unwrap();
@@ -446,9 +497,40 @@ mod tests {
         assert!(error.contains("clips.db"), "{error}");
         assert!(to.join("settings.toml").is_file() && to.join("zz.json").is_file() && to.join("sounds/1").is_file());
         assert!(!to.join("replay").exists(), "what the replay holds stays");
-        assert!(with_windows == Some(true) && !to.join(TAKING_OVER).exists(), "it goes on without it");
+        assert_eq!(with_windows, Some(true));
         let left = |dir: &Path| fs::read_dir(dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".new"));
         assert!(!left(&to) && !left(&to.join("edits")), "no half files");
+
+        // Whether it starts with Windows is not up to the website version again.
+        fs::write(to.join(TAKING_OVER), NOT_WITH_WINDOWS).unwrap();
+        for with_windows in [Some(false), Some(true)] {
+            let (settled, copied) = take_over(&from, &to, None);
+            assert!(copied.is_err() && settled == with_windows && to.join(TAKING_OVER).exists());
+        }
+        fs::remove_dir(to.join("clips.db")).unwrap();
+        fs::remove_dir(to.join("edits").join("1")).unwrap();
+        assert!(take_over(&from, &to, None).1.is_ok());
+        assert!(to.join("clips.db").is_file() && to.join("edits/1").is_file() && !to.join(TAKING_OVER).exists());
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_copied_leaves_the_other() {
+        let root = TestDir::new("store-list-stays");
+        let (from, to) = (root.join("Rewarp"), root.join("LocalState"));
+        for (dir, day) in [(&from, 2), (&to, 1)] {
+            fs::create_dir_all(dir).unwrap();
+            for file in LIST {
+                write_at(&dir.join(file), &format!("{file} {day}"), day);
+            }
+        }
+        // Held by another program, which lets nobody read it.
+        let held = fs::File::options().read(true).share_mode(0).open(from.join(LIST[1])).unwrap();
+        assert!(copy_list(&from, &to).is_err());
+        let read = || LIST.map(|file| fs::read_to_string(to.join(file)).unwrap());
+        assert_eq!(read(), LIST.map(|file| format!("{file} 1")));
+        drop(held);
+        copy_list(&from, &to).unwrap();
+        assert_eq!(read(), LIST.map(|file| format!("{file} 2")));
     }
 
     #[test]
