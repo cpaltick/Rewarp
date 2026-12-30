@@ -121,6 +121,10 @@ pub(super) struct DaemonCore {
     /// Folders and imports that are being looked through. Until then nobody
     /// knows whether their clips fit into the storage limit.
     pub(super) clips_coming_in: u32,
+    /// Of clips Rewarp has made since there was last room for all of them.
+    pub(super) own_bytes: u64,
+    /// Of old clips that are still to be deleted, as the user has agreed.
+    pub(super) agreed_bytes: u64,
     clips: Vec<ClipRecord>,
     trashed_clips: Vec<ClipRecord>,
     clips_rev: u64,
@@ -225,6 +229,8 @@ impl DaemonCore {
             library_in_memory: false,
             clips_dirty: true,
             clips_coming_in: 0,
+            own_bytes: 0,
+            agreed_bytes: 0,
             clips: Vec::new(),
             trashed_clips: Vec::new(),
             // Far above any version a recorder before this one gave out.
@@ -288,14 +294,10 @@ impl DaemonCore {
         self.settings_file.save(self.config.clone(), &self.background);
     }
 
-    /// Whether the oldest clips go when the storage limit is reached.
-    pub(super) fn may_delete_oldest(&self) -> bool {
-        self.config.library.delete_oldest && self.clips_coming_in == 0
-    }
-
     /// Uses another clips folder from now on. Settings are not saved yet.
     pub(super) fn use_clips_folder(&mut self, folder: String) {
         let old = std::mem::replace(&mut self.config.library.folder, folder);
+        self.agreed_bytes = 0;
         self.clips_folder_left(&old);
     }
 

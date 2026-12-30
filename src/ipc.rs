@@ -93,8 +93,9 @@ pub enum Request {
     EmptyTrash,
 
     /// How many GB clips may take (0: no limit), and whether the oldest are
-    /// deleted for it. `known`: the bytes they take as far as the user knows.
-    Limit { gb: u32, delete_oldest: bool, known: u64 },
+    /// deleted for it. `known`: the bytes that those in `folder` take, as far as
+    /// the user knows.
+    Limit { gb: u32, delete_oldest: bool, folder: String, known: u64 },
     MoveLibrary { to: String },
     FindOtherClips,
     Import { folders: Vec<String>, move_files: bool },

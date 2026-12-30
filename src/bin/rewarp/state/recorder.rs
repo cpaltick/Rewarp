@@ -474,6 +474,7 @@ impl RewarpUiState {
     }
 
     pub(super) fn take_over_snapshot(&mut self, mut new: RecorderState) {
+        self.link.counted_folder.clone_from(&new.config.library.folder);
         let held = &mut self.snapshot;
         if new.library.omitted {
             // A restarted recorder counts its revisions anew, so "nothing

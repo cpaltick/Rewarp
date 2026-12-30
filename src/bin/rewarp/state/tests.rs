@@ -357,7 +357,7 @@ fn waiting_settings_do_not_undo_what_has_its_own_request() {
     }, ..Default::default() });
     state.dispatch_ipc(Request::Replay(true), 0.0);
     state.dispatch_ipc(Request::MoveLibrary { to: "D:/clips".into() }, 0.0);
-    state.dispatch_ipc(Request::Limit { gb: 70, delete_oldest: true, known: 0 }, 0.0);
+    state.dispatch_ipc(Request::Limit { gb: 70, delete_oldest: true, folder: String::new(), known: 0 }, 0.0);
     assert!(matches!(recorder.next().request, Request::Replay(true)));
     assert!(matches!(recorder.next().request, Request::MoveLibrary { .. }));
     assert!(matches!(recorder.next().request, Request::Limit { gb: 70, .. }));

@@ -26,6 +26,9 @@ pub struct Link {
     /// It is silent for longer than a busy PC explains.
     pub lost: bool,
     pub waiting_since: Option<f64>,
+    /// The clips folder whose size the recorder told last. The settings can have
+    /// another one already.
+    pub counted_folder: String,
     /// Settings that are sent when the user stops changing them.
     pub unsent: Option<AppConfig>,
     pub send_at: f64,

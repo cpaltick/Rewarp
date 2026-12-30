@@ -2,7 +2,6 @@
 //! The core is only locked to look things up and to enter the result.
 
 use rewarp::ipc::TrimEdit;
-use rewarp::library::ClipRecord;
 use rewarp::remuxer::{edit_mp4_with_segments, kept_bookmarks, probe_mp4_metadata, ClipEditSpec};
 
 use super::*;
@@ -74,8 +73,7 @@ pub(super) fn trim(core: &Core, edit: &TrimEdit) -> Answer {
     rewarp::library::ensure_thumbnail(&to, &rewarp::library::thumb_path_for(&root, &to), meta.duration_secs);
     let mut g = lock(core)?;
     let clip = g
-        .library
-        .enter_clip(&to, &root, &title, &source.game, &meta, now)
+        .enter_own_clip(&to, &root, &title, &source.game, &meta, now)
         .map_err(|e| format!("The clip was saved as {} but could not be added to the library: {e}", to.display()))?;
     let _ = g.library.set_bookmarks(clip.id, &marks);
     g.clips_dirty = true;
@@ -112,7 +110,7 @@ pub(super) fn add_edited(core: &Core, path: &Path, source_id: i64, title: &str) 
     rewarp::library::ensure_thumbnail(path, &rewarp::library::thumb_path_for(&root, path), meta.duration_secs);
 
     let mut g = lock(core)?;
-    let clip = g.library.enter_clip(path, &root, &title, game, &meta, unix_now_secs()).map_err(failed)?;
+    let clip = g.enter_own_clip(path, &root, &title, game, &meta, unix_now_secs()).map_err(failed)?;
     if let Some(folder) = source.as_ref().and_then(|s| s.collection.as_deref()) {
         let _ = g.library.set_collection(clip.id, Some(folder));
     }

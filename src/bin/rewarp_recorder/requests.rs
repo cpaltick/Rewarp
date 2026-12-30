@@ -13,12 +13,14 @@ use std::sync::MutexGuard;
 
 use rewarp::backup;
 use rewarp::ipc::{ClipChange, Request};
-use rewarp::library::{scan_external_clip_sources, Layout};
+use rewarp::library::{scan_external_clip_sources, ClipRecord, Layout};
+use rewarp::remuxer::Mp4Metadata;
 
 use super::core::{hold, with_library};
 use super::games::PREFERRED_GAME_CHANGED;
 
 pub(super) use clips::sync_library;
+pub(super) use limit::make_room;
 
 pub(super) type Answer = Result<Reply, String>;
 
@@ -180,7 +182,7 @@ fn answer(request: Request, core: &Core) -> Answer {
             edits::add_edited(core, Path::new(&path), source_id, title.trim())
         }
 
-        Request::Limit { gb, delete_oldest, known } => limit::set(core, gb, delete_oldest, known),
+        Request::Limit { gb, delete_oldest, folder, known } => limit::set(core, gb, delete_oldest, &folder, known),
         Request::MoveLibrary { to: path } => clips::set_folder(core, path),
         Request::Import { folders, move_files } => {
             clips::import(core, folders, move_files)

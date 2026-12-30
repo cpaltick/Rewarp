@@ -1,8 +1,10 @@
 //! Storage and General.
 
+use std::path::Path;
+
 use egui::{Ui, Vec2};
 use rewarp::ipc::Request;
-use rewarp::library::Layout as Order;
+use rewarp::library::{counted_bytes, Layout as Order};
 use rewarp::ui_kit::theme::{color, space};
 use rewarp::ui_kit::{Button, ButtonKind, ConfirmDialog, DialogOutcome, Toggle};
 
@@ -112,14 +114,21 @@ pub struct NewLimit {
 }
 
 impl NewLimit {
-    /// Bytes of clips that would be deleted at once.
-    fn deletes(&self, library: &rewarp::ipc::LibraryState) -> u64 {
+    /// Bytes of clips that would be deleted at once: whole clips, in the order
+    /// of the recorder, until the others in the folder fit.
+    fn deletes(&self, library: &rewarp::ipc::LibraryState, folder: &str) -> u64 {
         if !self.delete_oldest || self.gb == 0 {
             return 0;
         }
-        let too_much = library.used_bytes.saturating_sub(u64::from(self.gb) << 30);
-        let all = library.clips.iter().chain(&library.trash);
-        too_much.min(all.filter(|clip| !clip.favorite).map(|clip| clip.bytes).sum())
+        let oldest_first = library.trash.iter().rev().chain(library.clips.iter().rev());
+        let mut left = library.used_bytes;
+        for clip in oldest_first.filter(|clip| !clip.favorite) {
+            if left <= u64::from(self.gb) << 30 {
+                break;
+            }
+            left = left.saturating_sub(counted_bytes(Path::new(folder), std::iter::once(clip)));
+        }
+        library.used_bytes - left
     }
 }
 
@@ -146,7 +155,7 @@ fn take_new_limit(ui: &Ui, state: &mut RewarpUiState, now: f64) {
     if !new.asked && ui.input(|i| i.pointer.any_down()) {
         return;
     }
-    let deletes = new.deletes(&state.snapshot.library);
+    let deletes = new.deletes(&state.snapshot.library, &state.link.counted_folder);
     let answer = if deletes == 0 {
         DialogOutcome::Confirmed
     } else {
@@ -167,8 +176,8 @@ fn take_new_limit(ui: &Ui, state: &mut RewarpUiState, now: f64) {
 }
 
 fn set_limit(state: &mut RewarpUiState, gb: u32, delete_oldest: bool, now: f64) {
-    let known = state.snapshot.library.used_bytes;
-    state.dispatch_ipc(rewarp::ipc::Request::Limit { gb, delete_oldest, known }, now);
+    let (folder, known) = (state.link.counted_folder.clone(), state.snapshot.library.used_bytes);
+    state.dispatch_ipc(Request::Limit { gb, delete_oldest, folder, known }, now);
 }
 
 fn storage_limit_row(ui: &mut Ui, used: f32, limit: &mut u32) {

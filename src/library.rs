@@ -19,6 +19,7 @@ pub use import::*;
 pub use marks::Mark;
 pub use names::*;
 pub use room::StorageWarning;
+pub use trash::Deletable;
 
 // Some of these are here for the submodules, which import all of this file.
 use crate::remuxer::{probe_mp4_metadata, Mp4Metadata};

@@ -14,6 +14,7 @@ pub(in super::super) fn sync_library(core: &Core) {
         g.library_synced_at = Some(Instant::now());
         PathBuf::from(&g.config.library.folder)
     };
+    let _coming = limit::ComingIn::begin(core);
     match sync(&folder) {
         Ok(()) => {
             let _ = core.lock().map(|mut g| g.clips_dirty = true);
