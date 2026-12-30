@@ -57,16 +57,13 @@ Watch, trim and share.
 
 ## Install
 
-<a href="https://apps.microsoft.com/detail/9PHSC4N4824L"><img src="docs/images/install-store.png" alt="Get Rewarp from the Microsoft Store: free, signed by Microsoft, updates by itself" width="100%" /></a>
+<p>
+<a href="https://apps.microsoft.com/detail/9PHSC4N4824L"><img src="docs/images/install-store.png" alt="Get Rewarp from the Microsoft Store" width="32%" /></a>
+<a href="https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Store-x64.msix"><img src="docs/images/install-msix.png" alt="Download the Store version as a file: .msix, signed" width="32%" /></a>
+<a href="https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Setup-x64.exe"><img src="docs/images/install-setup.png" alt="Download the Setup file: .exe, not signed" width="32%" /></a>
+</p>
 
 You need Windows 11 and a graphics card from NVIDIA, AMD or Intel.
-
-### Without the Store
-
-<p>
-<a href="https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Store-x64.msix"><img src="docs/images/install-msix.png" alt="Download the Store version as a file: .msix, signed by Microsoft" width="49%" /></a>
-<a href="https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Setup-x64.exe"><img src="docs/images/install-setup.png" alt="Download the Setup file: .exe, not signed" width="49%" /></a>
-</p>
 
 <details>
 <summary><b>Windows shows a warning for the Setup file</b></summary>
