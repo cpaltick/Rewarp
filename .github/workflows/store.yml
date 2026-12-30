@@ -3,6 +3,9 @@ name: Publish with the Microsoft Store
 # A version comes out on GitHub when the Microsoft Store has it too. So the draft
 # of its release waits until then, and gets the package Microsoft signed. What
 # starts it all is that somebody submits the version to the Store by hand.
+#
+# release.yml starts the first look, and a look that finds nothing starts the next
+# one through store-timer.yml. The schedule is only there in case that breaks.
 on:
   schedule:
     - cron: "23 * * * *"
@@ -22,28 +25,43 @@ jobs:
   look:
     name: Look for it in the Store
     runs-on: ubuntu-latest
+    permissions:
+      # Without write access the drafts are not in the list.
+      contents: write
+      actions: write
     outputs:
       tag: ${{ steps.look.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Compare the drafts with the Store
         id: look
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.inputs.tag }}
         run: |
           waits=${TAG:-$(gh release list --json tagName,name,isDraft --jq '.[] | select(.isDraft and .name == "Rewarp " + .tagName) | .tagName')}
-          if [ -z "$waits" ]; then echo "No draft waits."; exit 0; fi
+          if [ -z "$waits" ]; then
+            echo "No draft waits."
+            echo "done=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           store=$(curl -sSf --retry 3 "https://displaycatalog.mp.microsoft.com/v7.0/products/9PHSC4N4824L?market=US&languages=en-us" |
             jq -r '.. | .PackageFullName? // empty')
           for tag in $waits; do
             if grep -qF "reqon.Rewarp_${tag#v}.0_x64__" <<< "$store"; then
               echo "The Store has $tag."
               echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              echo "done=yes" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "The Store does not have $tag yet."
           done
+
+      # Also when the look itself went wrong.
+      - name: Look again in an hour
+        if: ${{ !cancelled() && steps.look.outputs.done != 'yes' }}
+        run: gh workflow run store-timer.yml
 
   publish:
     name: Publish it
