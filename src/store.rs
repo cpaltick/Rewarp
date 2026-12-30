@@ -42,6 +42,9 @@ const NOT_WITH_WINDOWS: &str = "not with windows";
 /// Stands in it when this version was used before, or only files are missing. It
 /// starts with Windows or not, as somebody has set it here.
 const USED_BEFORE: &str = "used before";
+/// The same, and the list of clips could not be copied. This one has made its
+/// own by the next start, but the other counts.
+const LIST_MISSING: &str = "list missing";
 /// There once the user has decided to keep the website version. From then on
 /// only opening this one by hand asks.
 const WEBSITE_KEPT: &str = "website_kept";
@@ -171,13 +174,16 @@ fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>
     let mark = to.join(TAKING_OVER);
     // Once that version is gone only the mark knows.
     let noted = fs::read_to_string(&mark).ok();
-    let used = noted.as_deref().map_or_else(|| AppConfig::exists_in(to), |text| text == USED_BEFORE);
+    let mut list_missing = noted.as_deref() == Some(LIST_MISSING);
+    let used = list_missing || noted.as_deref().map_or_else(|| AppConfig::exists_in(to), |text| text == USED_BEFORE);
     let with_windows = used || still_there.unwrap_or(noted.as_deref() != Some(NOT_WITH_WINDOWS));
     // One that was only installed has newer settings, but nobody chose them.
     let set_up = || AppConfig::look_in(from).is_some_and(|settings| settings.app.welcomed);
     let mut copied = Ok(());
     if AppConfig::exists_in(from) && (!used || set_up()) {
-        let note = if used {
+        let note = if list_missing {
+            LIST_MISSING
+        } else if used {
             USED_BEFORE
         } else if with_windows {
             ""
@@ -185,7 +191,11 @@ fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>
             NOT_WITH_WINDOWS
         };
         let marked = fs::create_dir_all(to).and_then(|()| fs::write(&mark, note));
-        let copy = || copy_list(from, to).and(copy_newer(from, to, &STAYS));
+        let mut copy = || {
+            let list = copy_list(from, to, list_missing);
+            list_missing = list.is_err();
+            list.and(copy_newer(from, to, &STAYS))
+        };
         copied = copy();
         // A virus scanner may hold on to a file for a moment.
         for _ in 0..MORE_TRIES {
@@ -201,7 +211,7 @@ fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>
         copied = match copied {
             Ok(()) => remove_if_there(&mark),
             // The next start copies what is missing.
-            Err(e) => fs::write(&mark, USED_BEFORE).and(Err(e)),
+            Err(e) => fs::write(&mark, if list_missing { LIST_MISSING } else { USED_BEFORE }).and(Err(e)),
         };
     }
     (there.then_some(with_windows), copied)
@@ -211,18 +221,30 @@ fn changed(file: &Path) -> Option<SystemTime> {
     fs::metadata(file).and_then(|about| about.modified()).ok()
 }
 
-/// The newer list of clips counts. Its files only fit each other, so the old
-/// ones go when the new ones are there.
-fn copy_list(from: &Path, to: &Path) -> io::Result<()> {
+/// The newer list of clips counts, or that of the website version `anyway`. Its
+/// files only fit each other, so the old ones go when the new ones are there.
+fn copy_list(from: &Path, to: &Path, anyway: bool) -> io::Result<()> {
     let last_change = |dir: &Path| LIST.iter().filter_map(|name| changed(&dir.join(name))).max();
-    if last_change(from) <= last_change(to) {
+    if !from.join(LIST[0]).exists() || !anyway && last_change(from) <= last_change(to) {
         return Ok(());
     }
     let files = LIST.iter().map(|name| (from.join(name), to.join(name))).filter(|(from, _)| from.exists());
     let fresh = files.map(|(from, to)| Fresh::copy(&from, &to)).collect::<io::Result<Vec<_>>>()?;
-    remove_if_there(&to.join(LIST[1]))?;
     remove_if_there(&to.join("clips.db-shm"))?;
-    fresh.iter().try_for_each(Fresh::put)
+    // The old list needs its changes back if it has to stay.
+    let (changes, aside) = (to.join(LIST[1]), to.join("clips.db-wal.old"));
+    let had_changes = changes.exists();
+    if had_changes {
+        fs::rename(&changes, &aside)?;
+    }
+    if let Err(e) = fresh[0].put() {
+        if had_changes {
+            let _ = fs::rename(&aside, &changes);
+        }
+        return Err(e);
+    }
+    let _ = fs::remove_file(&aside);
+    fresh[1..].iter().try_for_each(Fresh::put)
 }
 
 fn remove_if_there(file: &Path) -> io::Result<()> {
@@ -508,10 +530,17 @@ mod tests {
             let (settled, copied) = take_over(&from, &to, None);
             assert!(copied.is_err() && settled == with_windows && to.join(TAKING_OVER).exists());
         }
+        // Until the list is there, one that this version has made does not count.
         fs::remove_dir(to.join("clips.db")).unwrap();
-        fs::remove_dir(to.join("edits").join("1")).unwrap();
-        assert!(take_over(&from, &to, None).1.is_ok());
-        assert!(to.join("clips.db").is_file() && to.join("edits/1").is_file() && !to.join(TAKING_OVER).exists());
+        for (in_the_way, counts) in [(true, "x"), (false, "own")] {
+            write_at(&to.join("clips.db"), "own", LATER + 1);
+            if !in_the_way {
+                fs::remove_dir(to.join("edits").join("1")).unwrap();
+            }
+            assert_eq!(take_over(&from, &to, None).1.is_err(), in_the_way);
+            assert_eq!(fs::read_to_string(to.join("clips.db")).unwrap(), counts);
+        }
+        assert!(to.join("edits/1").is_file() && !to.join(TAKING_OVER).exists());
     }
 
     #[test]
@@ -524,14 +553,17 @@ mod tests {
                 write_at(&dir.join(file), &format!("{file} {day}"), day);
             }
         }
-        // Held by another program, which lets nobody read it.
-        let held = fs::File::options().read(true).share_mode(0).open(from.join(LIST[1])).unwrap();
-        assert!(copy_list(&from, &to).is_err());
         let read = || LIST.map(|file| fs::read_to_string(to.join(file)).unwrap());
-        assert_eq!(read(), LIST.map(|file| format!("{file} 1")));
-        drop(held);
-        copy_list(&from, &to).unwrap();
+        // Another program lets nobody read the new list, or has the old one open.
+        for (dir, file, share) in [(&from, LIST[1], 0), (&to, LIST[0], 3)] {
+            let held = fs::File::options().read(true).share_mode(share).open(dir.join(file)).unwrap();
+            assert!(copy_list(&from, &to, false).is_err());
+            drop(held);
+            assert_eq!(read(), LIST.map(|file| format!("{file} 1")));
+        }
+        copy_list(&from, &to, false).unwrap();
         assert_eq!(read(), LIST.map(|file| format!("{file} 2")));
+        assert_eq!(fs::read_dir(&to).unwrap().count(), LIST.len(), "nothing is left over");
     }
 
     #[test]
