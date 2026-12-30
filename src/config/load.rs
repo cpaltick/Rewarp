@@ -22,6 +22,14 @@ impl AppConfig {
         load(dir, &WARNING)
     }
 
+    /// The settings in `dir` as they are, also those of an older version. Unlike
+    /// loading them this never changes a file.
+    pub(crate) fn look_in(dir: &Path) -> Option<Self> {
+        let mut problems = Vec::new();
+        let today = first_usable(dir, TODAY, &mut problems);
+        today.or_else(|| first_usable(dir, FORMER, &mut problems)).map(|(_, settings)| settings)
+    }
+
     /// Whether a warning is waiting for the user.
     pub fn last_load_failed() -> bool {
         WARNING.get().is_some()

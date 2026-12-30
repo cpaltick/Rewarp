@@ -114,11 +114,12 @@ pub fn is_ready() -> bool {
 /// notice that nothing is recorded, so the window opens and asks.
 pub fn ask_if_nothing_records() {
     log::info("store", "not started: the website version is still installed");
-    if data_dir().is_some_and(|own| own.join(WEBSITE_KEPT).exists()) {
+    let kept = || data_dir().is_some_and(|own| own.join(WEBSITE_KEPT).exists());
+    if kept() {
         return;
     }
     std::thread::sleep(WEBSITE_STARTS_WITHIN);
-    if ipc::is_recorder_running() || Website::find().is_none() {
+    if kept() || ipc::is_recorder_running() || Website::find().is_none() {
         return;
     }
     let window = std::env::current_exe().and_then(|me| Command::new(me.with_file_name("rewarp.exe")).spawn());
@@ -173,7 +174,7 @@ fn take_over(from: &Path, to: &Path, still_there: Option<bool>) -> (Option<bool>
     let used = noted.as_deref().map_or_else(|| AppConfig::exists_in(to), |text| text == USED_BEFORE);
     let with_windows = used || still_there.unwrap_or(noted.as_deref() != Some(NOT_WITH_WINDOWS));
     // One that was only installed has newer settings, but nobody chose them.
-    let set_up = || AppConfig::load_from_dir(from).app.welcomed;
+    let set_up = || AppConfig::look_in(from).is_some_and(|settings| settings.app.welcomed);
     let mut copied = Ok(());
     if AppConfig::exists_in(from) && (!used || set_up()) {
         let note = if used {
@@ -569,6 +570,24 @@ mod tests {
         fs::remove_dir_all(&from).unwrap();
         assert_eq!(copy(None), Some(false), "it did not start with Windows");
         assert!(to.join("settings.toml").exists() && !to.join(TAKING_OVER).exists());
+    }
+
+    #[test]
+    fn looking_at_old_settings_does_not_make_them_newer() {
+        let root = TestDir::new("store-former");
+        let (from, to) = (root.join("Rewarp"), root.join("LocalState"));
+        for dir in [&from, &to] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        // The website version is from before 2.2.
+        write_at(&from.join("config.toml"), "onboarding_completed = true", 1);
+        write_at(&from.join("clips.db"), "website", 3);
+        write_at(&to.join("settings.toml"), "store", 2);
+        let (_, copied) = take_over(&from, &to, None);
+        copied.unwrap();
+        let read = |file: &str| fs::read_to_string(to.join(file)).unwrap();
+        assert_eq!((read("settings.toml"), read("clips.db")), ("store".into(), "website".into()));
+        assert!(!from.join("settings.toml").exists());
     }
 
     /// Writes a file that was changed on that day.
