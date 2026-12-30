@@ -2,7 +2,8 @@
 
 <p><img src="docs/images/banner.png" alt="Rewarp: clip your games, cut them, share them" width="100%" /></p>
 
-<a href="https://github.com/reqonn/Rewarp/releases/latest"><img src="https://img.shields.io/github/v/release/reqonn/Rewarp?style=for-the-badge&labelColor=1c1c1f&label=Download&color=b6f03c" alt="Download the latest version" height="30" /></a>
+<a href="https://apps.microsoft.com/detail/9PHSC4N4824L"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get Rewarp from the Microsoft Store" width="210" /></a><br /><br />
+<a href="https://github.com/reqonn/Rewarp/releases/latest"><img src="https://img.shields.io/github/v/release/reqonn/Rewarp?style=for-the-badge&labelColor=1c1c1f&label=Setup&color=3a3a40" alt="Setup file of the latest version" height="30" /></a>
 <a href="https://rewarp.app"><img src="https://img.shields.io/badge/Website-rewarp.app-3a3a40?style=for-the-badge&labelColor=1c1c1f" alt="Website: rewarp.app" height="30" /></a>
 <a href="https://discord.gg/jTRsPrsqxh"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&labelColor=1c1c1f&logo=discord&logoColor=white" alt="Join the Discord" height="30" /></a><br />
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-3a3a40?style=for-the-badge&labelColor=1c1c1f" alt="License: GPL v3" height="30" /></a>
@@ -55,13 +56,25 @@ Watch, trim and share.
 
 ## Install
 
-Get it from **[rewarp.app](https://rewarp.app)**, or download **[Rewarp-Setup-x64.exe](https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Setup-x64.exe)**
-and run it. You need Windows 11 and a graphics card from NVIDIA, AMD or Intel.
+**[Get it from the Microsoft Store](https://apps.microsoft.com/detail/9PHSC4N4824L)**
+
+You need Windows 11 and a graphics card from NVIDIA, AMD or Intel.
+
+### Without the Store
+
+Download **[Rewarp-Setup-x64.exe](https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Setup-x64.exe)** and run it.
 
 > [!NOTE]
-> Rewarp is not signed yet, so Windows may show a warning: choose **More info**,
+> This version is not signed, so Windows may show a warning: choose **More info**,
 > then **Run anyway**. Every [release](https://github.com/reqonn/Rewarp/releases/latest)
 > has a VirusTotal scan you can check.
+
+### Switch to the Store version
+
+1. Remove Rewarp in the Windows settings. Choose **Yes** when it asks to keep your settings.
+2. Install Rewarp from the [Microsoft Store](https://apps.microsoft.com/detail/9PHSC4N4824L) and open it.
+
+Your clips and settings are still there.
 
 ## Keys
 
