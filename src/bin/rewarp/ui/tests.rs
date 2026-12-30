@@ -9,6 +9,7 @@ use rewarp::ipc::{ClipChange, Request};
 mod choosing;
 mod cloud;
 mod fits;
+mod limit;
 mod rest;
 
 pub fn context() -> egui::Context {

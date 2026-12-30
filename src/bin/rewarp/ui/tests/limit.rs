@@ -1,0 +1,110 @@
+//! The storage limit in the settings, which can delete clips.
+
+use super::*;
+use crate::state::SettingsCategory;
+
+const DELETE: &str = "Delete oldest clips automatically";
+const ASKS: &str = "Delete your oldest clips now?";
+const GB: u64 = 1 << 30;
+
+/// Forty clips of 5 GB, and the storage page.
+fn storage(limit_gb: u32, delete_oldest: bool) -> (egui::Context, RewarpUiState) {
+    let (ctx, mut state) = (context(), rest::with_clips());
+    let library = &mut state.snapshot.library;
+    library.trash.clear();
+    library.clips.iter_mut().for_each(|clip| clip.bytes = 5 * GB);
+    library.used_bytes = 200 * GB;
+    let settings = &mut state.snapshot.config.library;
+    (settings.limit_gb, settings.delete_oldest) = (limit_gb, delete_oldest);
+    state.open_settings(SettingsCategory::Storage, 0);
+    for _ in 0..4 {
+        frame(&ctx, &mut state, vec![]);
+    }
+    state.sent();
+    (ctx, state)
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+}
+
+fn place(ctx: &egui::Context, state: &mut RewarpUiState, text: &str) -> Option<Pos2> {
+    let places = text_places(&frame(ctx, state, vec![]));
+    places.into_iter().rfind(|(t, _)| t == text).map(|(_, at)| at)
+}
+
+fn press(ctx: &egui::Context, state: &mut RewarpUiState, at: Pos2) {
+    frame(ctx, state, vec![Event::PointerMoved(at)]);
+    frame(ctx, state, vec![button(at, true)]);
+    frame(ctx, state, vec![button(at, false)]);
+    frame(ctx, state, vec![]);
+}
+
+/// The switch is at the right end of its row, below the value of the slider.
+fn switch(ctx: &egui::Context, state: &mut RewarpUiState, limit: &str) {
+    let (value, name) = (place(ctx, state, limit).unwrap(), place(ctx, state, DELETE).unwrap());
+    press(ctx, state, Pos2::new(value.x, name.y));
+}
+
+/// What the recorder is told: the limit, and whether the oldest go.
+fn told(state: &RewarpUiState) -> Vec<(u32, bool)> {
+    let limits = state.sent().into_iter().filter_map(|r| match r {
+        Request::Settings(c) => Some((c.library.limit_gb, c.library.delete_oldest)),
+        _ => None,
+    });
+    limits.collect()
+}
+
+#[test]
+fn switching_it_on_asks_when_clips_would_go() {
+    let (ctx, mut state) = storage(50, false);
+    switch(&ctx, &mut state, "50 GB");
+    let about = "Your clips take 200.0 GB and the limit is 50 GB. The oldest 150.0 GB are deleted now. Favorites stay.";
+    assert!(place(&ctx, &mut state, ASKS).is_some() && place(&ctx, &mut state, about).is_some());
+    click(&ctx, &mut state, "Cancel");
+    assert!(place(&ctx, &mut state, ASKS).is_none());
+    assert!(told(&state).is_empty() && !state.snapshot.config.library.delete_oldest);
+
+    switch(&ctx, &mut state, "50 GB");
+    click(&ctx, &mut state, "Delete clips");
+    assert_eq!(told(&state), [(50, true)]);
+    assert!(place(&ctx, &mut state, ASKS).is_none());
+    switch(&ctx, &mut state, "50 GB");
+    assert_eq!(told(&state), [(50, false)], "off again needs no question");
+}
+
+#[test]
+fn nothing_is_asked_when_nothing_goes() {
+    let (ctx, mut state) = storage(300, false);
+    switch(&ctx, &mut state, "300 GB");
+    assert_eq!(told(&state), [(300, true)]);
+    let (ctx, mut state) = storage(50, false);
+    state.snapshot.library.clips.iter_mut().for_each(|clip| clip.favorite = true);
+    switch(&ctx, &mut state, "50 GB");
+    assert_eq!(told(&state), [(50, true)], "favorites are never deleted");
+}
+
+#[test]
+fn a_lower_limit_asks_once_the_slider_is_let_go() {
+    for delete_oldest in [true, false] {
+        let (ctx, mut state) = storage(300, delete_oldest);
+        let value = place(&ctx, &mut state, "300 GB").unwrap();
+        // The slider ends left of its value.
+        let (from, to) = (value - Vec2::new(150.0, 0.0), value - Vec2::new(400.0, 0.0));
+        frame(&ctx, &mut state, vec![Event::PointerMoved(from)]);
+        frame(&ctx, &mut state, vec![button(from, true)]);
+        frame(&ctx, &mut state, vec![Event::PointerMoved(to)]);
+        frame(&ctx, &mut state, vec![]);
+        assert!(place(&ctx, &mut state, "10 GB").is_some() && place(&ctx, &mut state, ASKS).is_none());
+        assert!(told(&state).is_empty(), "still held");
+        frame(&ctx, &mut state, vec![button(to, false)]);
+        frame(&ctx, &mut state, vec![]);
+        if delete_oldest {
+            assert!(told(&state).is_empty() && place(&ctx, &mut state, ASKS).is_some());
+            click(&ctx, &mut state, "Cancel");
+            assert!(place(&ctx, &mut state, "300 GB").is_some() && told(&state).is_empty(), "as it was");
+        } else {
+            assert_eq!(told(&state), [(10, false)]);
+        }
+    }
+}

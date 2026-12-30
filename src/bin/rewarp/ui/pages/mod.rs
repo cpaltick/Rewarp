@@ -130,6 +130,8 @@ pub struct PagesState {
     pub deleting: Option<deleting::Asking>,
     /// Another order for the clips on the disk, waiting for a yes.
     pub new_layout: Option<rewarp::library::Layout>,
+    /// Another storage limit, until the slider is let go or for a yes.
+    pub new_limit: Option<settings::NewLimit>,
     pub projects: projects::Projects,
     pub screenshots: screenshots::Screenshots,
     /// Backups page of the settings.
