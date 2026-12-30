@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -63,8 +63,29 @@ impl Answer {
     }
 }
 
+/// The requests that wait for their turn.
+struct Queue(Mutex<Receiver<Outgoing>>);
+
+impl Queue {
+    /// The next one, as soon as there is one. `None` at the end.
+    fn next(&self) -> Option<Outgoing> {
+        self.0.lock().ok()?.recv().ok()
+    }
+
+    /// Something long, like an import, keeps all others waiting. At the end the
+    /// window gives them to the recorder by itself: that can do several things at
+    /// once, and finishes them when the window is gone. Returns how many.
+    fn hand_over(&self, give: impl Fn(&Request)) -> usize {
+        // Whoever waits for the next one holds this, and then there is none.
+        let Ok(waiting) = self.0.try_lock() else { return 0 };
+        waiting.try_iter().filter(|outgoing| !outgoing.question).map(|outgoing| give(&outgoing.request)).count()
+    }
+}
+
 pub(super) struct RecorderLink {
     requests: Sender<Outgoing>,
+    /// `None` in tests, which play the recorder.
+    queue: Option<Arc<Queue>>,
     answers: Receiver<Answer>,
     /// Changes sent so far. Compared with `Answer::changes_before` it tells
     /// whether a snapshot is older than something already shown.
@@ -97,6 +118,7 @@ impl RecorderLink {
     ) -> Self {
         Self {
             requests,
+            queue: None,
             answers,
             changes_sent: Cell::new(0),
             questions_open: Cell::new(0),
@@ -116,10 +138,12 @@ impl RecorderLink {
     fn connect(first_answer: Option<&RecorderState>, waker: Waker, start_recorder: fn()) -> Self {
         let (request_tx, request_rx) = channel::<Outgoing>();
         let (answer_tx, answer_rx) = channel();
+        let queue = Arc::new(Queue(Mutex::new(request_rx)));
+        let waiting = queue.clone();
         // At the start it may not run yet.
         let mut silent = first_answer.is_none();
         thread::spawn(move || {
-            for outgoing in request_rx {
+            while let Some(outgoing) = waiting.next() {
                 let result = rewarp::ipc::send_request(&outgoing.request);
                 let was_silent = std::mem::replace(&mut silent, result.is_err());
                 if let (Err(e), false) = (&result, was_silent) {
@@ -135,12 +159,7 @@ impl RecorderLink {
                 }
             }
         });
-        Self::new(
-            request_tx,
-            answer_rx,
-            first_answer,
-            start_recorder,
-        )
+        Self { queue: Some(queue), ..Self::new(request_tx, answer_rx, first_answer, start_recorder) }
     }
 
     fn send(&self, request: Request) {
@@ -309,7 +328,11 @@ impl RewarpUiState {
         while self.recorder.changes_open.get() > 0 {
             let left = end.saturating_duration_since(Instant::now());
             let Some(answer) = self.recorder.wait_for_answer(left) else {
-                rewarp::log::warn("ui", "closed before the recorder had answered everything");
+                let give = |request: &Request| {
+                    rewarp::ipc::hand_over(request);
+                };
+                let given = self.recorder.queue.as_ref().map_or(0, |queue| queue.hand_over(give));
+                rewarp::log::warn("ui", &format!("closed before everything was answered; {given} changes handed over"));
                 return;
             };
             self.take_answer(answer, 0.0);
@@ -692,5 +715,38 @@ impl RewarpUiState {
             });
         }
         ctx.request_repaint_after(Duration::from_millis(pace.repaint_ms));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outgoing(request: Request) -> Outgoing {
+        Outgoing { question: request.is_question(), request, changes_before: 0 }
+    }
+
+    #[test]
+    fn what_waits_behind_something_long_is_handed_over_once() {
+        let (requests, waiting) = channel();
+        let queue = Arc::new(Queue(Mutex::new(waiting)));
+        let limit = Request::Limit { gb: 20, delete_oldest: true, folder: String::new(), known: 0 };
+        for request in [Request::BackUp, limit, Request::State, Request::Microphone(true)] {
+            requests.send(outgoing(request)).unwrap();
+        }
+        // The thread is busy with this one, for a long time.
+        assert!(matches!(queue.next().unwrap().request, Request::BackUp));
+        let given = std::cell::RefCell::new(Vec::new());
+        let give = |request: &Request| given.borrow_mut().push(serde_json::to_string(request).unwrap());
+        assert_eq!((queue.hand_over(give), queue.hand_over(give)), (2, 0));
+        let given = given.into_inner();
+        assert!(given[0].contains("Limit") && given[1].contains("Microphone"), "{given:?}");
+
+        // The thread waits for the next one: nothing is left, and nobody waits.
+        let thread = { let queue = queue.clone(); thread::spawn(move || queue.next().is_none()) };
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(queue.hand_over(|_| panic!("there is nothing")), 0);
+        drop(requests);
+        assert!(thread.join().unwrap());
     }
 }

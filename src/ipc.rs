@@ -166,10 +166,10 @@ pub fn send_request(request: &Request) -> Result<Reply, String> {
     pipe::ask(pipe_name(), request, request.patience())
 }
 
-/// Gives the recorder the settings while the window closes. It saves them.
-pub fn hand_over_settings(settings: AppConfig) -> bool {
-    let request = Request::Settings(settings);
-    pipe::ask(pipe_name(), &request, Duration::from_secs(2)).is_ok_and(|answer| answer.ok)
+/// Gives the recorder something while the window closes. It also does what takes
+/// longer than this waits.
+pub fn hand_over(request: &Request) -> bool {
+    pipe::ask(pipe_name(), request, Duration::from_secs(2)).is_ok_and(|answer| answer.ok)
 }
 
 /// The recorder's state, or `None` if it does not answer within a second.
