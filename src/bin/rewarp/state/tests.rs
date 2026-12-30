@@ -7,7 +7,7 @@ use rewarp::library::Mark;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
-use rewarp::ipc::{ClipChange, Reply};
+use rewarp::ipc::{ClipChange, Reply, TrimEdit};
 
 use super::jobs::{Compressed, Muting, RunningExport, Starter};
 use super::recorder::{empty_snapshot, Answer, Outgoing, Pace, RecorderLink};
@@ -481,6 +481,39 @@ fn asks_one_question_at_a_time_by_the_recorders_revision() {
 }
 
 #[test]
+fn an_edit_that_was_not_saved_opens_again() {
+    let ctx = egui::Context::default();
+    let edit = TrimEdit {
+        id: 7,
+        start_secs: 3.0,
+        end_secs: 9.0,
+        overwrite: true,
+        muted_audio_tracks: vec![1],
+        cut_ranges: vec![],
+        audio_mute_ranges: vec![],
+        track_volumes: vec![],
+    };
+    let answered = |ok: bool, busy_with: Option<i64>| {
+        let (mut state, recorder) = test_state();
+        state.snapshot.library.clips = vec![clip(7, 1, 20.0), clip(8, 1, 20.0)];
+        state.dispatch_ipc(Request::SaveEdit(edit.clone()), 0.0);
+        state.viewer.clip = busy_with;
+        let reply = Reply { ok, message: Some("The clip is in use".into()), ..Default::default() };
+        recorder.answer(&recorder.next(), reply);
+        state.poll_background_ipc(&ctx, 1.0);
+        assert_eq!(banner(&state), "The clip is in use");
+        state
+    };
+    let state = answered(false, None);
+    assert_eq!((state.viewer.clip, state.viewer.trim.range()), (Some(7), (3.0, 9.0)));
+    assert_eq!(state.viewer.muted_tracks, [1]);
+    assert!(crate::ui::has_unsaved_trim(&state));
+    assert_eq!(answered(true, None).viewer.clip, None);
+    let busy = answered(false, Some(8));
+    assert_eq!((busy.viewer.clip, busy.viewer.trim.from), (Some(8), 0.0), "another clip was opened");
+}
+
+#[test]
 fn a_refused_change_asks_for_the_full_lists() {
     let (mut state, recorder) = test_state();
     state.snapshot.library.clips = vec![clip(1, 1, 1.0)];
@@ -688,6 +721,43 @@ fn compress_results_are_told() {
         assert_eq!(state.banner, Some((text.to_owned(), until)));
         assert!(state.waiting.compress.is_none() && state.export.running.is_none());
     }
+}
+
+/// A trim that was copied or compressed is not lost, one that failed is.
+#[test]
+fn only_a_trim_that_got_somewhere_goes_without_a_question() {
+    let (mut state, _recorder) = test_state();
+    state.snapshot.library.clips = vec![clip(7, 1, 20.0)];
+    let trimmed = |state: &mut RewarpUiState| {
+        state.reset_viewer_for(&clip(7, 1, 20.0), 1.0);
+        state.viewer.trim.from = 3.0;
+        assert!(crate::ui::has_unsaved_trim(state));
+        state.viewer.trim.taken = Some((3.0, 20.0));
+        assert!(!crate::ui::has_unsaved_trim(state));
+    };
+    trimmed(&mut state);
+    state.viewer.trim.to = 9.0;
+    assert!(crate::ui::has_unsaved_trim(&state), "it was changed since");
+
+    for (result, asks) in [(Ok(()), false), (Err("locked".to_owned()), true)] {
+        trimmed(&mut state);
+        let (tx, rx) = channel();
+        state.waiting.copy = Some(rx);
+        tx.send(result).unwrap();
+        state.take_edited_copy(1.0);
+        assert_eq!(crate::ui::has_unsaved_trim(&state), asks);
+    }
+    let done = Ok(Compressed { path: "out.mp4".into(), bytes: 1, on_clipboard: true });
+    for (result, asks) in [(done, false), (Err("disk full".to_owned()), true)] {
+        trimmed(&mut state);
+        running_export(&mut state).send(result).unwrap();
+        state.take_compressed(1.0);
+        assert_eq!(crate::ui::has_unsaved_trim(&state), asks);
+    }
+    trimmed(&mut state);
+    let _thread = running_export(&mut state);
+    state.cancel_export(1.0);
+    assert!(crate::ui::has_unsaved_trim(&state), "stopped");
 }
 
 #[test]

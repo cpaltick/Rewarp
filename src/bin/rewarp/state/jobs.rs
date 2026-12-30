@@ -221,6 +221,7 @@ impl RewarpUiState {
             Ok(()) => self.show_banner("Edited clip copied", now_secs),
             Err(error) => {
                 rewarp::log::warn("ui", &format!("the edited clip was not copied: {error}"));
+                self.viewer.trim.taken = None;
                 self.show_banner(format!("Nothing was copied: {error}"), now_secs);
             }
         }
@@ -371,6 +372,7 @@ impl RewarpUiState {
             cancel: Arc::default(),
         };
         self.waiting.compress = Some(job.progress.clone());
+        self.viewer.trim.taken = trim_range;
         let cancel = job.cancel.clone();
         let (tx, result) = channel();
         let (waker, previous) = (self.waker.clone(), self.export.last_thread.take());
@@ -399,6 +401,7 @@ impl RewarpUiState {
         if let Some(job) = self.export.running.take() {
             job.cancel.store(true, Ordering::Relaxed);
             self.waiting.compress = None;
+            self.viewer.trim.taken = None;
             self.show_banner("Stopped", now_secs);
         }
     }
@@ -414,6 +417,9 @@ impl RewarpUiState {
         };
         self.export.running = None;
         self.waiting.compress = None;
+        if result.is_err() {
+            self.viewer.trim.taken = None;
+        }
         let (text, extra_secs) = match result {
             Ok(done) => (compressed_text(&done), 2.5),
             Err(error) if error == "Cancelled" => ("Stopped".to_owned(), 2.0),

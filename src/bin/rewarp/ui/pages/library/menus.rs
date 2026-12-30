@@ -2,6 +2,7 @@
 
 use rewarp::ipc::ClipChange;
 use super::*;
+use crate::ui::viewer::Action;
 
 pub(in crate::ui) fn page_menus(ctx: &egui::Context, state: &mut RewarpUiState, now_secs: f64) {
     if let Some(pos) = state.pages.panel_menu {
@@ -74,18 +75,18 @@ pub(in crate::ui) fn star_clips(state: &mut RewarpUiState, ids: &[i64], on: bool
     state.change_clips(others, ClipChange::Star, now_secs);
 }
 
-pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiState, now_secs: f64) {
+/// What was chosen for the clip in the viewer is returned: there it may be
+/// trimmed, or have sounds switched off.
+pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiState, now_secs: f64) -> Option<Action> {
     crate::ui::pages::trash::confirm(ctx, state, now_secs);
-    let Some((clip_id, pos)) = state.pages.clip_menu else {
-        return;
-    };
+    let (clip_id, pos) = state.pages.clip_menu?;
     if let Some(clip) = state.snapshot.library.trash.iter().find(|c| c.id == clip_id).cloned() {
         crate::ui::pages::trash::clip_menu(ctx, state, &clip, pos, now_secs);
-        return;
+        return None;
     }
     let Some(clip) = state.snapshot.library.clips.iter().find(|c| c.id == clip_id).cloned() else {
         state.pages.clip_menu = None;
-        return;
+        return None;
     };
     let targets: Vec<i64> = if state.viewer.clip.is_none() && state.marked.has(clip_id) && state.marked.ids.len() > 1 {
         state.marked.ids.clone()
@@ -144,7 +145,8 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
                 act = Some(Act::Reveal);
             }
             menu_divider(ui);
-            if menu_item(ui, "Copy to clipboard", ItemKind::Normal, None) {
+            let copying = viewing && state.waiting.copy.is_some();
+            if menu_item(ui, "Copy to clipboard", if copying { ItemKind::Disabled } else { ItemKind::Normal }, None) {
                 act = Some(Act::Copy);
             }
             exp_at = menu_submenu(ui, "export", "Compress");
@@ -188,7 +190,8 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
         }
     });
     if let Some(at) = exp_at {
-        let now = crate::ui::size_now_mb(&clip, clip.secs);
+        let secs = if viewing { state.viewer.trim.to - state.viewer.trim.from } else { clip.secs };
+        let now = crate::ui::size_now_mb(&clip, secs);
         widgets::submenu(ctx, id.with("export"), at, at.x - MENU_W - 6.0, 220.0, |ui| {
             for (mb, use_for) in crate::ui::COMPRESS_SIZES {
                 let kind = if f64::from(mb) >= now { ItemKind::Disabled } else { ItemKind::Normal };
@@ -222,8 +225,13 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
         });
     }
 
+    let mut for_viewer = None;
     if let Some(a) = act {
         match a {
+            Act::Edit if viewing => for_viewer = Some(Action::Edit),
+            Act::Copy if viewing => for_viewer = Some(Action::Copy),
+            Act::Compress(mb) if viewing => for_viewer = Some(Action::Compress(mb)),
+            Act::Delete if viewing => for_viewer = Some(Action::Delete),
             Act::Rename => {
                 state.rename.clip = Some((clip.id, clip.title.clone()));
                 state.rename.just_opened = true;
@@ -252,13 +260,7 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
                 folders::move_clips(state, &targets, None, now_secs);
                 state.banner = Some((tr_ui("Moved back to your library").to_owned(), now_secs));
             }
-            Act::Delete => {
-                if viewing {
-                    // Lets go of the file first.
-                    state.close_clip_modal();
-                }
-                crate::ui::pages::deleting::clips(state, targets.clone(), now_secs);
-            }
+            Act::Delete => crate::ui::pages::deleting::clips(state, targets.clone(), now_secs),
             Act::Upload => state.upload_clips(&targets, now_secs),
             Act::StopUpload => state.uploads.stop(&targets),
             Act::CopyLinks => state.copy_cloud_links(&targets),
@@ -273,4 +275,5 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
     } else if close {
         state.pages.clip_menu = None;
     }
+    for_viewer
 }

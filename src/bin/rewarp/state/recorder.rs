@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rewarp::config::{AppConfig, LibrarySettings};
-use rewarp::ipc::{ClipChange, RecorderState, Request, Reply};
+use rewarp::ipc::{ClipChange, RecorderState, Request, Reply, TrimEdit};
 use rewarp::library::{ClipRecord, ExternalClipSource};
 
 use super::{RewarpUiState, Waker};
@@ -36,6 +36,7 @@ impl Outgoing {
             result,
             question: self.question,
             restores: matches!(self.request, Request::Restore { .. }),
+            edit: if let Request::SaveEdit(edit) = &self.request { Some(edit.clone()) } else { None },
             changes_before: self.changes_before,
         }
     }
@@ -46,6 +47,8 @@ pub(super) struct Answer {
     question: bool,
     /// To a request to go back to a backup.
     restores: bool,
+    /// The edit that was to be saved.
+    edit: Option<TrimEdit>,
     /// How many changes were sent up to and including this request. Requests
     /// are handled in order, so a snapshot knows exactly those changes.
     changes_before: u64,
@@ -72,6 +75,9 @@ pub(super) struct RecorderLink {
     /// Backups that are being restored, oldest first: the clips folder at the
     /// time each was asked for. Settings wait until they are done.
     restoring: Vec<String>,
+    /// An edit the recorder could not save. Without an answer it may still be
+    /// busy with it.
+    not_saved: Option<TrimEdit>,
     last_question_at: f64,
     /// The lists held here cannot be trusted: ask for them, changed or not.
     pub(super) needs_full_lists: bool,
@@ -96,6 +102,7 @@ impl RecorderLink {
             questions_open: Cell::new(0),
             changes_open: Cell::new(0),
             restoring: Vec::new(),
+            not_saved: None,
             last_question_at: f64::NEG_INFINITY,
             needs_full_lists: first_answer.is_none(),
             last_auto_close: first_answer.map(|s| s.news.close_window),
@@ -232,6 +239,7 @@ impl RewarpUiState {
         changed |= self.take_game_icons();
         changed |= self.take_bulk_export(now_secs);
         changed |= self.take_answers(now_secs);
+        self.open_unsaved_edit(ctx, now_secs);
         if changed {
             ctx.request_repaint();
         }
@@ -546,6 +554,16 @@ impl RewarpUiState {
         any
     }
 
+    /// The clip opens again as it was edited, unless something else was begun.
+    fn open_unsaved_edit(&mut self, ctx: &egui::Context, now_secs: f64) {
+        let Some(edit) = self.recorder.not_saved.take() else { return };
+        let busy = self.viewer.clip.is_some() || self.editor.is_some() || self.photo.is_some();
+        let Some(clip) = self.any_clip(edit.id).filter(|_| !busy).cloned() else { return };
+        self.open_clip_modal_with_ctx(ctx, &clip, now_secs);
+        (self.viewer.trim.from, self.viewer.trim.to) = (edit.start_secs, edit.end_secs);
+        self.viewer.muted_tracks = edit.muted_audio_tracks;
+    }
+
     fn take_answer(&mut self, answer: Answer, now_secs: f64) {
         self.link.up = answer.result.is_ok();
         if answer.restores && !self.recorder.restoring.is_empty() {
@@ -563,6 +581,7 @@ impl RewarpUiState {
             // The change is already on screen but did not happen. The recorder
             // sees no news in that, so ask for its lists explicitly.
             self.recorder.needs_full_lists = true;
+            self.recorder.not_saved = answer.edit;
         }
         if let Some(snapshot) = response.state {
             // An older snapshot would undo what is already shown.

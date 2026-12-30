@@ -148,6 +148,54 @@ fn the_editor_goes_on_with_the_trim() {
     assert_eq!(opened(|_| {}), (0.0, 15.0, Some(1.0), Some(1.0)));
 }
 
+/// The menu of a right click does the same as the buttons.
+#[test]
+fn the_right_click_menu_knows_the_trim() {
+    let chosen = |fullscreen: bool, entry: &str| {
+        let mut v = Viewer::new();
+        v.trim();
+        v.state.viewer.fullscreen = fullscreen;
+        crate::ui::pages::open_clip_menu(&v.ctx, &mut v.state, 2, ON_VIDEO);
+        for _ in 0..4 {
+            v.frame(vec![]);
+        }
+        v.click(v.find(entry).expect(entry));
+        assert!(v.state.pages.clip_menu.is_none() && v.state.viewer.ask_discard.is_none());
+        v
+    };
+    for fullscreen in [false, true] {
+        let v = chosen(fullscreen, "Open in editor");
+        assert_eq!(v.open_id(), None);
+        let parts = crate::ui::editor::parts_of(&v.state);
+        assert_eq!(parts.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>(), [(3.0, 15.0)]);
+        let v = chosen(fullscreen, "Delete");
+        assert_eq!((v.open_id(), v.state.viewer.fullscreen), (Some(3), fullscreen), "on to the next one");
+        assert_eq!(v.state.sent().len(), 1);
+    }
+}
+
+#[test]
+fn a_montage_keeps_to_the_trim() {
+    let file = std::env::temp_dir().join(format!("rewarp_montage_{}.mp4", std::process::id()));
+    std::fs::write(&file, "").unwrap();
+    let kill = |secs: u32| rewarp::library::Mark { ms: secs * 1000, what: Some(rewarp::auto_clip::Highlight::Kill) };
+    let parts = |from: f32, to: f32| {
+        let mut v = Viewer::new();
+        let long = ClipRecord { file: file.to_string_lossy().into_owned(), secs: 100.0, marks: vec![kill(10), kill(50), kill(90)], ..clip(2) };
+        v.state.snapshot.library.clips[1] = long.clone();
+        v.state.open_clip_modal_with_ctx(&v.ctx, &long, v.now);
+        (v.state.viewer.trim.from, v.state.viewer.trim.to, v.state.viewer.muted_tracks) = (from, to, vec![1]);
+        crate::ui::editor::start_montage(&v.ctx, &mut v.state, vec![long]);
+        let parts = crate::ui::editor::parts_of(&v.state);
+        assert!(parts.iter().all(|p| p.sound(1) == Some(0.0)), "switched off in the viewer");
+        parts.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>()
+    };
+    assert_eq!(parts(0.0, 100.0), [(5.0, 12.5), (45.0, 52.5), (85.0, 92.5)]);
+    assert_eq!(parts(8.0, 86.0), [(8.0, 12.5), (45.0, 52.5), (85.0, 86.0)]);
+    assert_eq!(parts(20.0, 30.0), [(20.0, 30.0)], "no kill in there");
+    std::fs::remove_file(file).unwrap();
+}
+
 #[test]
 fn without_the_recorder_nothing_is_saved_or_lost() {
     let mut v = Viewer::new();

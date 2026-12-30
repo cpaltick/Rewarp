@@ -76,8 +76,7 @@ pub(super) fn handle(state: &mut RewarpUiState, f: &ViewerFrame) -> Next {
         return Next::Stop;
     }
     if p.fullscreen {
-        state.viewer.fullscreen = !state.viewer.fullscreen;
-        menus::close(f.ctx, state);
+        fullscreen::toggle(state, f);
     }
     if p.frames != 0 {
         step_frames(state, f, p.frames);
