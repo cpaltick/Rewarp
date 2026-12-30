@@ -24,8 +24,12 @@ use crate::{ipc, log, updater, win_ffi};
 
 const STORE_PAGE: PCWSTR = w!("ms-windows-store://pdp/?productid=9PHSC4N4824L");
 const INSTALLED_APPS: PCWSTR = w!("ms-settings:appsfeatures");
-/// Written by the installer from the website.
-const WEBSITE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Rewarp";
+/// Where Setup from the website notes what it installed: under its `AppId`,
+/// and up to 2.5.5 under the plain name.
+const WEBSITE_KEYS: [&str; 2] = [
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Rewarp_is1",
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Rewarp",
+];
 /// There until Rewarp from the Store is used for the first time.
 const NOT_USED_YET: &str = "from_website";
 /// Stands in that file when the website version did not start with Windows.
@@ -62,12 +66,12 @@ pub fn data_dir() -> Option<PathBuf> {
 /// the settings and the list of clips of that version.
 pub fn is_ready() -> bool {
     let Some(own) = data_dir() else { return true };
-    let website = website_version();
+    let website = Website::find();
     if AppConfig::exists_in(&own) && !own.join(NOT_USED_YET).exists() {
         return website.is_none();
     }
     if let Some(roaming) = std::env::var_os("APPDATA") {
-        let still_there = website.as_deref().map(starts_with_windows_too);
+        let still_there = website.as_ref().map(Website::starts_with_windows);
         match take_over(&Path::new(&roaming).join("Rewarp"), &own, still_there) {
             Ok(Some(with_windows)) if website.is_none() => {
                 log::info("store", "settings and clips of the website version taken over");
@@ -85,17 +89,28 @@ pub fn is_ready() -> bool {
     website.is_none()
 }
 
-/// The folder of the version from the website, while it is installed.
-fn website_version() -> Option<PathBuf> {
-    let dir = win_ffi::reg_string(HKEY_CURRENT_USER, WEBSITE_KEY, "InstallLocation")?;
-    Some(PathBuf::from(dir)).filter(|dir| dir.join("rewarp.exe").is_file())
+/// The version from the website, while it is installed.
+struct Website {
+    dir: PathBuf,
+    version: String,
 }
 
-/// Whether the website version starts with Windows. Up to 2.5.1 it did that in
-/// another way, which counts as yes.
-fn starts_with_windows_too(dir: &Path) -> bool {
-    let version = win_ffi::reg_string(HKEY_CURRENT_USER, WEBSITE_KEY, "DisplayVersion").unwrap_or_default();
-    win_ffi::startup_entry_is_on(&dir.join(ipc::RECORDER_EXE)) || !updater::is_newer_version(&version, "2.5.1")
+impl Website {
+    fn find() -> Option<Self> {
+        WEBSITE_KEYS.into_iter().find_map(Self::noted_in)
+    }
+
+    fn noted_in(key: &str) -> Option<Self> {
+        let read = |name| win_ffi::reg_string(HKEY_CURRENT_USER, key, name);
+        let dir = PathBuf::from(read("InstallLocation")?);
+        let version = read("DisplayVersion").unwrap_or_default();
+        dir.join("rewarp.exe").is_file().then_some(Self { dir, version })
+    }
+
+    /// Up to 2.5.1 it did that in another way, which counts as yes.
+    fn starts_with_windows(&self) -> bool {
+        win_ffi::startup_entry_is_on(&self.dir.join(ipc::RECORDER_EXE)) || !updater::is_newer_version(&self.version, "2.5.1")
+    }
 }
 
 /// Copies the data of the website version. While that is `still_there` (and
@@ -246,6 +261,26 @@ mod tests {
     #[test]
     fn tests_are_no_store_app() {
         assert!(!is_store_app() && data_dir().is_none() && is_ready());
+    }
+
+    #[test]
+    fn the_website_version_is_found_where_setup_notes_it() {
+        let setup = include_str!("../installer/setup.iss");
+        let id = setup.lines().find_map(|line| line.strip_prefix("AppId=")).unwrap();
+        assert!(WEBSITE_KEYS[0].ends_with(&format!(r"\Uninstall\{id}_is1")));
+
+        let dir = TestDir::new("store-website");
+        let key = format!(r"Software\RewarpTestStore{}", std::process::id());
+        assert!(Website::noted_in(&key).is_none());
+        for (name, text) in [("InstallLocation", format!(r"{}\", dir.display())), ("DisplayVersion", "2.6.0".to_owned())] {
+            assert!(win_ffi::reg_set_string(HKEY_CURRENT_USER, &key, name, &text));
+        }
+        let before = Website::noted_in(&key).is_some();
+        fs::write(dir.join("Rewarp.exe"), "").unwrap();
+        let after = Website::noted_in(&key);
+        assert!(win_ffi::reg_delete_key(HKEY_CURRENT_USER, &key));
+        assert!(!before, "without its program it is gone");
+        assert!(after.is_some_and(|found| found.dir == *dir && found.version == "2.6.0"));
     }
 
     #[test]
