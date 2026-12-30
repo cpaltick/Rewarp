@@ -250,7 +250,9 @@ impl RewarpUiState {
         let Some(trim) = trim else { return };
         if self.viewer.clip != Some(trim.id) {
             self.open_again(trim);
-        } else if self.viewer.trim.taken.take().is_none() && !crate::ui::has_unsaved_trim(self) {
+        } else if self.viewer.trim.taken == Some((trim.start_secs, trim.end_secs)) {
+            self.viewer.trim.taken = None;
+        } else if self.viewer.trim.taken.is_none() && !crate::ui::has_unsaved_trim(self) {
             // It was closed and opened by hand.
             self.show_edit(trim);
         }

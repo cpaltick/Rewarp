@@ -760,6 +760,15 @@ fn only_a_trim_that_got_somewhere_goes_without_a_question() {
     let _thread = running_export(&mut state);
     state.cancel_export(1.0);
     assert!(crate::ui::has_unsaved_trim(&state), "stopped");
+
+    // Another part was copied while the first one was compressed.
+    trimmed(&mut state);
+    let compressing = running_export(&mut state);
+    state.viewer.trim.from = 5.0;
+    state.hand_out_trim();
+    compressing.send(Err("disk full".to_owned())).unwrap();
+    state.take_compressed(1.0);
+    assert!(!crate::ui::has_unsaved_trim(&state) && state.viewer.trim.from == 5.0);
 }
 
 #[test]
