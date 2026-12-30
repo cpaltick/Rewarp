@@ -26,6 +26,7 @@ pub use clip_length::ClipLength;
 pub use encoder_load::fits_encode_budget;
 pub use frame_rate::FrameRate;
 pub use normalize::{normalize_loaded_config, QP_RANGE};
+pub(crate) use paths::runs_tests;
 pub use settings::{
     AppConfig, AppSettings, AutoClipSettings, AutoMoments, CloudSettings, EncoderSpeed, GameProfile, GameSettings, OwnSound, Hotkeys, LibrarySettings,
     LimitSettings, MicSettings, ProgramSound, ReplaySettings, ScreenshotSettings, SharingSettings, SoundSettings, TrashedFolder, TrashedSubfolder,
