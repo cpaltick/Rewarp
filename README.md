@@ -4,19 +4,16 @@
 
 # Rewarp
 
-A fast, lightweight game clipper for Windows, written in Rust.<br />
+**A fast, lightweight game clipper for Windows, written in Rust.**<br />
 No account. No ads. No tracking.
 
-<a href="https://github.com/reqonn/Rewarp/releases/latest"><img src="https://img.shields.io/github/v/release/reqonn/Rewarp?label=release&color=5c9e0e" alt="Latest version" height="22" /></a>
-<a href="https://github.com/reqonn/Rewarp/releases"><img src="https://img.shields.io/github/downloads/reqonn/Rewarp/total?label=downloads&color=1f8fc4" alt="Downloads" height="22" /></a>
-<a href="https://rewarp.app"><img src="https://img.shields.io/badge/website-rewarp.app-7a56c9" alt="Website: rewarp.app" height="22" /></a>
-<a href="https://discord.gg/jTRsPrsqxh"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white" alt="Join the Discord" height="22" /></a>
-<a href="https://github.com/reqonn/Rewarp"><img src="https://img.shields.io/github/stars/reqonn/Rewarp?style=flat&label=stars&logo=github&logoColor=white&color=e0a100" alt="Star on GitHub" height="22" /></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-3a3a40" alt="License: GPL v3" height="22" /></a>
+<a href="https://github.com/reqonn/Rewarp/releases/latest"><img src="https://img.shields.io/github/v/release/reqonn/Rewarp?style=for-the-badge&labelColor=1c1c1f&label=Setup&color=3a3a40" alt="Setup file of the latest version" height="30" /></a>
+<a href="https://rewarp.app"><img src="https://img.shields.io/badge/Website-rewarp.app-3a3a40?style=for-the-badge&labelColor=1c1c1f" alt="Website: rewarp.app" height="30" /></a>
+<a href="https://discord.gg/jTRsPrsqxh"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&labelColor=1c1c1f&logo=discord&logoColor=white" alt="Join the Discord" height="30" /></a><br />
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-3a3a40?style=for-the-badge&labelColor=1c1c1f" alt="License: GPL v3" height="30" /></a>
+<a href="https://github.com/reqonn/Rewarp"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2Freqonn%2FRewarp&query=%24.stargazers_count&style=for-the-badge&labelColor=1c1c1f&label=Star%20on%20GitHub&color=b6f03c&logo=github&logoColor=white" alt="Star on GitHub" height="30" /></a>
 
-[Website](https://rewarp.app) · [Install](#install) · [Features](#features) · [Keys](#keys) · [Compare](#rewarp-vs-other-clipping-apps) · [FAQ](#faq) · [Build](CONTRIBUTING.md#build-it)
-
-<img src="docs/images/home.png" alt="Rewarp: the home page with your latest clips" width="100%" />
+<img src="docs/images/banner.png" alt="Clip your games. Cut them. Share them." width="100%" />
 
 <a href="https://apps.microsoft.com/detail/9PHSC4N4824L"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get Rewarp from the Microsoft Store" width="260" /></a>
 
