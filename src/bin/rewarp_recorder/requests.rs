@@ -3,6 +3,7 @@
 
 mod clips;
 mod edits;
+mod limit;
 mod settings;
 
 // The kept submodules take their names from here.
@@ -179,6 +180,7 @@ fn answer(request: Request, core: &Core) -> Answer {
             edits::add_edited(core, Path::new(&path), source_id, title.trim())
         }
 
+        Request::Limit { gb, delete_oldest, known } => limit::set(core, gb, delete_oldest, known),
         Request::MoveLibrary { to: path } => clips::set_folder(core, path),
         Request::Import { folders, move_files } => {
             clips::import(core, folders, move_files)
@@ -421,18 +423,22 @@ mod tests {
         assert_eq!(core.saved_settings(), AppConfig { window, ..before });
     }
 
-    /// The window still has the settings from before a hotkey was pressed.
+    /// The window still has the settings from before a hotkey was pressed, or
+    /// before the recorder stopped deleting old clips.
     #[test]
-    fn older_settings_do_not_undo_a_hotkey() {
+    fn older_settings_undo_nothing() {
         let core = TestCore::new();
         let mut old = core.hold().config.clone();
         (old.replay.on, old.sound.mic.on, old.video.quality) = (true, true, 27);
+        (old.library.folder, old.library.limit_gb, old.library.delete_oldest) = ("D:/before".into(), 20, true);
         core.hold().set_replay(false);
         core.hold().set_microphone(false);
+        let library = core.hold().config.library.clone();
         assert!(ask(&core, Request::Settings(old)).ok);
         let core = core.hold();
         let config = &core.config;
         assert_eq!((config.replay.on, config.sound.mic.on, config.video.quality), (false, false, 27));
+        assert_eq!(config.library, library);
     }
 
     #[test]

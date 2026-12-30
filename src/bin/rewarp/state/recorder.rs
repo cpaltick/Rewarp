@@ -259,17 +259,6 @@ impl RewarpUiState {
 
     /// Shows the change at once, then sends it. The time is not needed.
     pub fn dispatch_ipc(&mut self, req: Request, _now_secs: f64) {
-        // Waiting settings still hold the old clips folder. Sent afterwards
-        // they would undo the new one, so they go first.
-        if matches!(req, Request::MoveLibrary { .. }) {
-            if let Some(config) = self.link.unsent.take() {
-                self.show_and_send(Request::Settings(config));
-            }
-        }
-        self.show_and_send(req);
-    }
-
-    fn show_and_send(&mut self, req: Request) {
         let req = match req {
             // They do not know yet what the backup brings, and would undo it.
             Request::Settings(config) if !self.recorder.restoring.is_empty() => {
@@ -374,7 +363,12 @@ impl RewarpUiState {
                 self.bump_clips_rev();
             }
             Request::Clips { ids, change } => self.show_many(ids, change),
-            // Every later change of the settings carries the folder along.
+            Request::Limit { gb, delete_oldest, .. } => {
+                let waiting = self.link.unsent.as_mut();
+                for config in std::iter::once(&mut self.snapshot.config).chain(waiting) {
+                    (config.library.limit_gb, config.library.delete_oldest) = (*gb, *delete_oldest);
+                }
+            }
             Request::MoveLibrary { to } => {
                 self.snapshot.config.library.folder.clone_from(to);
                 if let Some(waiting) = &mut self.link.unsent {

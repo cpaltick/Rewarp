@@ -92,6 +92,9 @@ pub enum Request {
     AddEdited { path: String, source_id: i64, title: String },
     EmptyTrash,
 
+    /// How many GB clips may take (0: no limit), and whether the oldest are
+    /// deleted for it. `known`: the bytes they take as far as the user knows.
+    Limit { gb: u32, delete_oldest: bool, known: u64 },
     MoveLibrary { to: String },
     FindOtherClips,
     Import { folders: Vec<String>, move_files: bool },
@@ -127,7 +130,7 @@ impl Request {
             Self::SaveEdit(_) => EDIT,
             Self::Import { .. } | Self::FindOtherClips | Self::MoveLibrary { .. } => MANY_FILES,
             Self::Restore { .. } | Self::AddEdited { .. } | Self::EmptyTrash | Self::Clips { .. } => MANY_FILES,
-            Self::MeasureEncoder | Self::Settings(_) | Self::BackUp => SOME_WORK,
+            Self::MeasureEncoder | Self::Settings(_) | Self::Limit { .. } | Self::BackUp => SOME_WORK,
             _ => AT_ONCE,
         })
     }

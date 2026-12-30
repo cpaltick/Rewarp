@@ -45,9 +45,12 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     new.speed.pixels_per_sec = g.config.speed.pixels_per_sec;
     new.speed.measured_on = g.config.speed.measured_on.clone();
     new.speed.h264_at_120 = g.config.speed.h264_at_120;
-    // Both have a request of their own; a hotkey may have changed them just now.
+    // All of these have a request of their own, and can have changed just now.
     new.replay.switch_like(&g.config.replay);
     new.sound.mic.on = g.config.sound.mic.on;
+    let library = &g.config.library;
+    new.library.folder.clone_from(&library.folder);
+    (new.library.limit_gb, new.library.delete_oldest) = (library.limit_gb, library.delete_oldest);
     let same_card = other_card.is_none();
     if let Some(mut found) = other_card {
         use_measurement(&mut new, &mut found);
@@ -101,8 +104,6 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
         rewarp::log::info("settings", &changed);
     }
 
-    let other_folder = old.library.folder != new.library.folder;
-    g.clips_folder_left(&old.library.folder);
     g.clips_dirty = true;
     drop(g);
     let layout = new.library.layout();
@@ -113,18 +114,7 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
             rewarp::log::warn("library", &format!("{failed} clip(s) could not be moved to their new folders"));
         }
     }
-    if other_folder {
-        if let Err(e) = super::clips::sync(Path::new(&new.library.folder)) {
-            lock(core)?.push_event(e);
-        }
-        lock(core)?.clips_dirty = true;
-    }
 
-    let limit = |c: &AppConfig| (c.library.limit_gb, c.library.delete_oldest);
-    if other_folder || limit(&old) != limit(&new) {
-        let core = core.clone();
-        thread::spawn(move || enforce_quota(&core, &[]));
-    }
     if hotkeys(&old) != hotkeys(&new) {
         post_to_tray(WM_REBIND_HOTKEYS);
     }

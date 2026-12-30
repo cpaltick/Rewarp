@@ -223,7 +223,7 @@ pub(super) fn enforce_quota(core: &Core, keep: &[i64]) {
     let (root, max_bytes, on) = {
         let c = hold(core);
         let max_bytes = u64::from(c.config.library.limit_gb).saturating_mul(1 << 30);
-        (PathBuf::from(&c.config.library.folder), max_bytes, c.config.library.delete_oldest)
+        (PathBuf::from(&c.config.library.folder), max_bytes, c.may_delete_oldest())
     };
     match with_library(core, |library| library.enforce_quota(&root, max_bytes, on, keep)) {
         Ok(0) => {}

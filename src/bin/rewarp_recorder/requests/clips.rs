@@ -92,16 +92,16 @@ pub(super) fn set_folder(core: &Core, path: String) -> Answer {
     if !Path::new(&path).is_dir() {
         return Err("Clips folder does not exist".to_owned());
     }
-    {
-        let mut g = lock(core)?;
-        g.use_clips_folder(path.clone());
-        g.save_settings();
-    }
-    rewarp::log::info("request", "another clips folder was chosen");
-    log_failed(sync(Path::new(&path)));
-    let mut g = lock(core)?;
-    g.clips_dirty = true;
-    done(&mut g, "Clips folder updated".to_owned())
+    limit::bring_in(core, || {
+        {
+            let mut g = lock(core)?;
+            g.use_clips_folder(path.clone());
+            g.save_settings();
+        }
+        rewarp::log::info("request", "another clips folder was chosen");
+        log_failed(sync(Path::new(&path)));
+        Ok("Clips folder updated".to_owned())
+    })
 }
 
 pub(super) fn import(core: &Core, folders: Vec<String>, move_files: bool) -> Answer {
@@ -110,23 +110,23 @@ pub(super) fn import(core: &Core, folders: Vec<String>, move_files: bool) -> Ans
     let _claim = Claim::take(&RUNS).ok_or("Clips are being imported already")?;
     let root = PathBuf::from(&lock(core)?.config.library.folder);
     let folders: Vec<PathBuf> = folders.into_iter().map(PathBuf::from).collect();
-    let brought = import_external_clips(&folders, &root, move_files)?;
-    let synced = sync(&root);
-    // They came into folders of their games, which tell the game.
-    let layout = lock(core)?.config.library.layout();
-    if layout != Layout::ByGame {
-        file_all_away(core, &root, layout);
-    }
-    let mut g = lock(core)?;
-    g.clips_dirty = true;
-    let message = if let Err(e) = synced {
-        rewarp::log::warn("daemon", &format!("import sync failed: {e}"));
-        format!("Imported {} clip(s) — library refresh failed, see log", brought.imported)
-    } else {
-        brought.message()
-    };
-    g.push_event(message.clone());
-    done(&mut g, message)
+    limit::bring_in(core, || {
+        let brought = import_external_clips(&folders, &root, move_files)?;
+        let synced = sync(&root);
+        // They came into folders of their games, which tell the game.
+        let layout = lock(core)?.config.library.layout();
+        if layout != Layout::ByGame {
+            file_all_away(core, &root, layout);
+        }
+        let message = if let Err(e) = synced {
+            rewarp::log::warn("daemon", &format!("import sync failed: {e}"));
+            format!("Imported {} clip(s) — library refresh failed, see log", brought.imported)
+        } else {
+            brought.message()
+        };
+        lock(core)?.push_event(message.clone());
+        Ok(message)
+    })
 }
 
 pub(super) fn restore(core: &Core, file: &Path, real_folders: bool) -> Answer {
@@ -137,28 +137,28 @@ pub(super) fn restore(core: &Core, file: &Path, real_folders: bool) -> Answer {
         Some(root) => root,
         None => PathBuf::from(&lock(core)?.config.library.folder),
     };
-    log_failed(sync(&root));
-    // With many clips this takes a while, so the recorder's state is free.
-    let (restored, missing) = with_library(core, |library| {
-        rewarp::backup::apply_backup(library, &backup, &root)
-    })?;
-    if real_folders {
-        file_all_away(core, &root, Layout::AsInApp);
-    }
-    let clips = with_library(core, ClipLibrary::list_active_clips).unwrap_or_default();
-    let mut g = lock(core)?;
-    g.use_clips_folder(root.to_string_lossy().into_owned());
-    rewarp::backup::merge_config(&mut g.config, &backup);
-    g.config.library.real_files = real_folders;
-    for clip in clips {
-        g.tag_later(clip.id);
-    }
-    g.save_settings();
-    g.clips_dirty = true;
-    let message = if missing > 0 {
-        format!("Restored {restored} clips ({missing} from the backup were not found)")
-    } else {
-        format!("Restored {restored} clips")
-    };
-    done(&mut g, message)
+    limit::bring_in(core, || {
+        log_failed(sync(&root));
+        // With many clips this takes a while, so the recorder's state is free.
+        let (restored, missing) = with_library(core, |library| {
+            rewarp::backup::apply_backup(library, &backup, &root)
+        })?;
+        if real_folders {
+            file_all_away(core, &root, Layout::AsInApp);
+        }
+        let clips = with_library(core, ClipLibrary::list_active_clips).unwrap_or_default();
+        let mut g = lock(core)?;
+        g.use_clips_folder(root.to_string_lossy().into_owned());
+        rewarp::backup::merge_config(&mut g.config, &backup);
+        g.config.library.real_files = real_folders;
+        for clip in clips {
+            g.tag_later(clip.id);
+        }
+        g.save_settings();
+        Ok(if missing > 0 {
+            format!("Restored {restored} clips ({missing} from the backup were not found)")
+        } else {
+            format!("Restored {restored} clips")
+        })
+    })
 }

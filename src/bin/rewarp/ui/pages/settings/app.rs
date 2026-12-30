@@ -162,10 +162,13 @@ fn take_new_limit(ui: &Ui, state: &mut RewarpUiState, now: f64) {
     };
     state.pages.new_limit = (answer == DialogOutcome::Open).then_some(new);
     if answer == DialogOutcome::Confirmed {
-        let library = &mut state.snapshot.config.library;
-        (library.limit_gb, library.delete_oldest) = (new.gb, new.delete_oldest);
-        commit(state, now);
+        set_limit(state, new.gb, new.delete_oldest, now);
     }
+}
+
+fn set_limit(state: &mut RewarpUiState, gb: u32, delete_oldest: bool, now: f64) {
+    let known = state.snapshot.library.used_bytes;
+    state.dispatch_ipc(rewarp::ipc::Request::Limit { gb, delete_oldest, known }, now);
 }
 
 fn storage_limit_row(ui: &mut Ui, used: f32, limit: &mut u32) {
@@ -386,6 +389,9 @@ pub(super) fn setup(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     if ask == DialogOutcome::Confirmed {
         state.snapshot.config = state.snapshot.config.reset();
         commit(state, now);
+        let library = &state.snapshot.config.library;
+        let (gb, delete_oldest) = (library.limit_gb, library.delete_oldest);
+        set_limit(state, gb, delete_oldest, now);
     }
     state.pages.confirm_reset = ask == DialogOutcome::Open;
 }

@@ -118,6 +118,9 @@ pub(super) struct DaemonCore {
     /// No file could be opened, so other connections would not see the clips.
     pub(super) library_in_memory: bool,
     pub(super) clips_dirty: bool,
+    /// Folders and imports that are being looked through. Until then nobody
+    /// knows whether their clips fit into the storage limit.
+    pub(super) clips_coming_in: u32,
     clips: Vec<ClipRecord>,
     trashed_clips: Vec<ClipRecord>,
     clips_rev: u64,
@@ -221,6 +224,7 @@ impl DaemonCore {
             library_was_lost: false,
             library_in_memory: false,
             clips_dirty: true,
+            clips_coming_in: 0,
             clips: Vec::new(),
             trashed_clips: Vec::new(),
             // Far above any version a recorder before this one gave out.
@@ -284,6 +288,11 @@ impl DaemonCore {
         self.settings_file.save(self.config.clone(), &self.background);
     }
 
+    /// Whether the oldest clips go when the storage limit is reached.
+    pub(super) fn may_delete_oldest(&self) -> bool {
+        self.config.library.delete_oldest && self.clips_coming_in == 0
+    }
+
     /// Uses another clips folder from now on. Settings are not saved yet.
     pub(super) fn use_clips_folder(&mut self, folder: String) {
         let old = std::mem::replace(&mut self.config.library.folder, folder);
@@ -292,7 +301,7 @@ impl DaemonCore {
 
     /// A recording may still be on its way in the folder used until now. Looked
     /// for elsewhere, as its drive may take a while to answer.
-    pub(super) fn clips_folder_left(&self, old: &str) {
+    fn clips_folder_left(&self, old: &str) {
         if old != self.config.library.folder {
             let (work, data_dir, old) = (self.background.begin(), self.data_dir.clone(), PathBuf::from(old));
             std::thread::spawn(move || {

@@ -349,26 +349,23 @@ fn settings_are_sent_once_they_settle() {
 }
 
 #[test]
-fn waiting_settings_do_not_undo_replay_or_the_folder() {
+fn waiting_settings_do_not_undo_what_has_its_own_request() {
     let (mut state, recorder) = test_state();
     state.link.unsent = Some(AppConfig { replay: rewarp::config::ReplaySettings {
         on: false,
         ..Default::default()
     }, ..Default::default() });
     state.dispatch_ipc(Request::Replay(true), 0.0);
-    assert!(state.link.unsent.as_ref().unwrap().replay.on);
-    recorder.next();
-    state.dispatch_ipc(
-        Request::MoveLibrary { to: "D:/clips".into(),
-        },
-        0.0,
-    );
-    assert!(matches!(recorder.next().request, Request::Settings(c) if c.replay.on));
-    assert!(matches!(
-        recorder.next().request,
-        Request::MoveLibrary { .. }
-    ));
-    assert!(state.link.unsent.is_none());
+    state.dispatch_ipc(Request::MoveLibrary { to: "D:/clips".into() }, 0.0);
+    state.dispatch_ipc(Request::Limit { gb: 70, delete_oldest: true, known: 0 }, 0.0);
+    assert!(matches!(recorder.next().request, Request::Replay(true)));
+    assert!(matches!(recorder.next().request, Request::MoveLibrary { .. }));
+    assert!(matches!(recorder.next().request, Request::Limit { gb: 70, .. }));
+    for config in [&state.snapshot.config, state.link.unsent.as_ref().unwrap()] {
+        let library = &config.library;
+        assert!(config.replay.on && library.folder == "D:/clips");
+        assert_eq!((library.limit_gb, library.delete_oldest), (70, true));
+    }
 }
 
 #[test]

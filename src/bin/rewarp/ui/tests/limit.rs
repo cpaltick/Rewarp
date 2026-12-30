@@ -49,7 +49,10 @@ fn switch(ctx: &egui::Context, state: &mut RewarpUiState, limit: &str) {
 /// What the recorder is told: the limit, and whether the oldest go.
 fn told(state: &RewarpUiState) -> Vec<(u32, bool)> {
     let limits = state.sent().into_iter().filter_map(|r| match r {
-        Request::Settings(c) => Some((c.library.limit_gb, c.library.delete_oldest)),
+        Request::Limit { gb, delete_oldest, known } => {
+            assert_eq!(known, 200 * GB);
+            Some((gb, delete_oldest))
+        }
         _ => None,
     });
     limits.collect()
