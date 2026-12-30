@@ -72,9 +72,8 @@ Watch, trim and share.
 
 You need Windows 11 and a graphics card from NVIDIA, AMD or Intel.
 
-[All releases](https://github.com/reqonn/Rewarp/releases) · [Virus scans](https://github.com/reqonn/Rewarp/releases/latest) · [Website](https://rewarp.app) · [Get help](https://discord.gg/jTRsPrsqxh)
-
 If Windows shows a warning for the Setup file, choose **More info**, then **Run anyway**.
+Every [release](https://github.com/reqonn/Rewarp/releases/latest) has a virus scan you can check.
 
 ### Switch to the Store version
 
