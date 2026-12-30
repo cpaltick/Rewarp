@@ -33,8 +33,9 @@ of the other scanners: https://docs.virustotal.com/docs/false-positive-contacts
 
 ## Microsoft Store
 
-Run `tools/store.ps1` on the published version and upload `dist/Rewarp-Store.msix`
-in Partner Center. Microsoft signs it.
+The [Store version](https://apps.microsoft.com/detail/9PHSC4N4824L) is the main download, so it
+gets every release too. Run `tools/store.ps1` on the published version and upload
+`dist/Rewarp-Store.msix` in Partner Center. Microsoft signs it.
 
 ## Release notes
 

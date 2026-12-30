@@ -1,11 +1,12 @@
 # Code signing policy
 
-Releases are not signed yet, so Windows may show a warning. We want to sign them
-once the project is bigger.
+Microsoft signs the version in the [Microsoft Store](https://apps.microsoft.com/detail/9PHSC4N4824L).
+The Setup file on GitHub is not signed yet, so Windows may show a warning. We
+want to sign it once the project is bigger.
 
 - **What gets released:** only files that [GitHub Actions](../.github/workflows/release.yml)
   builds from the source code in this repository. No release is built on a
-  private PC.
+  private PC. The Store version has the same program files.
 - **Who may change the code:** [reqonn](https://github.com/reqonn). Pull requests
   from others are reviewed before they are merged.
 - **Who approves a release:** [reqonn](https://github.com/reqonn).
