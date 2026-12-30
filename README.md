@@ -2,16 +2,16 @@
 
 <p><img src="docs/images/banner.png" alt="Rewarp: clip your games, cut them, share them" width="100%" /></p>
 
+<a href="https://apps.microsoft.com/detail/9PHSC4N4824L"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get Rewarp from the Microsoft Store" width="260" /></a>
+
+**A fast, lightweight game clipper for Windows, written in Rust.**<br />
+No account. No ads. No tracking.
+
 <a href="https://github.com/reqonn/Rewarp/releases/latest"><img src="https://img.shields.io/github/v/release/reqonn/Rewarp?style=for-the-badge&labelColor=1c1c1f&label=Setup&color=3a3a40" alt="Setup file of the latest version" height="30" /></a>
 <a href="https://rewarp.app"><img src="https://img.shields.io/badge/Website-rewarp.app-3a3a40?style=for-the-badge&labelColor=1c1c1f" alt="Website: rewarp.app" height="30" /></a>
 <a href="https://discord.gg/jTRsPrsqxh"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&labelColor=1c1c1f&logo=discord&logoColor=white" alt="Join the Discord" height="30" /></a><br />
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-3a3a40?style=for-the-badge&labelColor=1c1c1f" alt="License: GPL v3" height="30" /></a>
 <a href="https://github.com/reqonn/Rewarp"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2Freqonn%2FRewarp&query=%24.stargazers_count&style=for-the-badge&labelColor=1c1c1f&label=Star%20on%20GitHub&color=b6f03c&logo=github&logoColor=white" alt="Star on GitHub" height="30" /></a>
-
-**A fast, lightweight game clipper for Windows, written in Rust.**<br />
-No account. No ads. No tracking.
-
-<a href="https://apps.microsoft.com/detail/9PHSC4N4824L"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get Rewarp from the Microsoft Store" width="210" /></a>
 
 </div>
 
@@ -57,26 +57,36 @@ Watch, trim and share.
 
 ## Install
 
-**[Get it from the Microsoft Store](https://apps.microsoft.com/detail/9PHSC4N4824L)**
+<a href="https://apps.microsoft.com/detail/9PHSC4N4824L"><img src="docs/images/install-store.png" alt="Get Rewarp from the Microsoft Store: free, signed by Microsoft, updates by itself" width="100%" /></a>
 
 You need Windows 11 and a graphics card from NVIDIA, AMD or Intel.
 
 ### Without the Store
 
-Download one of these and open it:
+<p>
+<a href="https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Store-x64.msix"><img src="docs/images/install-msix.png" alt="Download the Store version as a file: .msix, signed by Microsoft" width="49%" /></a>
+<a href="https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Setup-x64.exe"><img src="docs/images/install-setup.png" alt="Download the Setup file: .exe, not signed" width="49%" /></a>
+</p>
 
-- **[Rewarp-Store-x64.msix](https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Store-x64.msix)**: the Store version, signed by Microsoft
-- **[Rewarp-Setup-x64.exe](https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Setup-x64.exe)**: not signed, so Windows may show a warning.
-  Choose **More info**, then **Run anyway**.
+<details>
+<summary><b>Windows shows a warning for the Setup file</b></summary>
+<br />
 
+The Setup file is not signed. Choose **More info**, then **Run anyway**.
 Every [release](https://github.com/reqonn/Rewarp/releases/latest) has a VirusTotal scan you can check.
 
-### Switch to the Store version
+</details>
+
+<details>
+<summary><b>Switch from the Setup version to the Store version</b></summary>
+<br />
 
 1. Remove Rewarp in the Windows settings. Choose **Yes** when it asks to keep your settings.
 2. Install Rewarp from the [Microsoft Store](https://apps.microsoft.com/detail/9PHSC4N4824L) and open it.
 
 Your clips and settings are still there.
+
+</details>
 
 ## Keys
 
