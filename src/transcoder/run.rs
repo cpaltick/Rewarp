@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
+use super::demand;
 use super::plan::{self, Plan};
 use super::sound::Sound;
 use super::source::{self, Info, Picker, Pixels, Source};
@@ -207,7 +208,11 @@ impl Job<'_> {
             ..self.options
         };
         let limit = plan::limit_bytes(options.max_mb) as f64;
-        let mut plan = plan::make(clip, options, !info.sound.is_empty());
+        let demand = match gpu {
+            Some(gpu) if backend == Backend::Nvenc => self.demand(info, gpu, (start, end)),
+            _ => 1.0,
+        };
+        let mut plan = plan::make(clip, options, !info.sound.is_empty(), demand);
         let part = Part { start, end, fps: average_fps(info, start, end, plan.fps) };
         let mut best: Option<(Temp, f64)> = None;
         let mut grown = 0;
@@ -242,6 +247,25 @@ impl Job<'_> {
         best.map(|b| b.0).ok_or_else(|| format!("The clip does not fit into {} MB", options.max_mb))
     }
 
+    /// How hard the clip is to compress. Not needed when its picture size and
+    /// frame rate are chosen already.
+    fn demand(&self, info: &Info, gpu: &Gpu, part: (f64, f64)) -> f64 {
+        if self.options.height > 0 && self.options.fps > 0 {
+            return 1.0;
+        }
+        let temp = Temp::new(self.out);
+        match demand::measure(self.src, info, gpu, part, &temp.0, &|| self.cancelled()) {
+            Ok(demand) => {
+                crate::log::info("transcode", &format!("needs {demand:.2} times the usual bits"));
+                demand
+            }
+            Err(e) => {
+                crate::log::warn("transcode", &format!("the clip could not be measured: {e}"));
+                1.0
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn encode_once(&self, info: &Info, part: &Part, p: Plan, backend: Backend, codec: VideoCodec, gpu: Option<&Gpu>, to: &Path, span: (u32, u32)) -> Result<(), String> {
         let mut src = Source::open(self.src, info, gpu, part.start)?;
@@ -269,7 +293,7 @@ impl Job<'_> {
             rate: Rate::Bitrate(p.video_bps),
             audio_bps: if sound.is_some() { p.audio_bps } else { 0 },
             secs,
-            tune: self.force.tune,
+            tune: self.force.tune.or(Some(Tune::small_file(codec))),
         };
         // Without a GPU device the software encoder takes frames from memory;
         // the others make their own device.

@@ -225,6 +225,7 @@ mod sound_checks {
 
 #[cfg(test)]
 mod quality_checks {
+    use crate::config::VideoCodec;
     use std::sync::atomic::AtomicU32;
     use std::sync::Arc;
 
@@ -320,7 +321,7 @@ mod quality_checks {
     /// `preset=7 ultra=1 pass=2 la=32 b=4 aq=8 taq=1 vbv=4 peak=3 hardware software cpu`
     fn force(s: &str) -> Force {
         let mut f = Force::default();
-        let mut t = Tune::best();
+        let mut t = Tune::small_file(VideoCodec::H264);
         for (k, v) in s.split_whitespace().map(|w| w.split_once('=').unwrap_or((w, "1"))) {
             let n: f64 = v.parse().expect("number");
             match k {
