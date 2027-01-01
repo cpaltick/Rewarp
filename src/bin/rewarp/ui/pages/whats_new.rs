@@ -71,7 +71,14 @@ const PAGES: [Page; 2] = [
 const NOT_IN_THE_STORE: &str = "Rewarp Snipping Tool";
 
 /// Newest first. Only what somebody notices.
-const NEWS: [News; 33] = [
+const NEWS: [News; 34] = [
+    News {
+        version: "2.6.2",
+        icon: icons::COMPRESS,
+        title: "Compress",
+        text: "Compressed clips look better and play in Discord.",
+        at: Some(Place::Page(NavTab::AllClips)),
+    },
     News {
         version: "2.6.0",
         icon: icons::CLOUD,

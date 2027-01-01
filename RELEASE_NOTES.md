@@ -1,6 +1,7 @@
-Fixes for the player, the storage limit and the Microsoft Store version.
+Better compression and fixes for Discord, the player and the storage limit.
 
 ### Improved
+- Better quality for compressed clips on NVIDIA graphics cards
 - Question in Storage settings before your oldest clips are deleted
 - Copy and Compress in the right-click menu keep your trim
 - Microsoft Store version can remove the version from the website for you
@@ -8,11 +9,11 @@ Fixes for the player, the storage limit and the Microsoft Store version.
 - Message when your PC has no graphics driver
 
 ### Fixed
+- Compressed clips not playing in Discord
 - Player asking to discard changes after you turn off sounds, copy or compress
 - Trims lost when saving, copying or compressing failed
 - Clips deleted when a new clips folder or an import is over your storage limit
 - Trim ignored by "Make a montage"
-- Compress window staying open in full screen
 - Recording not working for a second Windows user on the same PC
 
 **To install:** get Rewarp from the [Microsoft Store](https://apps.microsoft.com/detail/9PHSC4N4824L). Without the Store: `Rewarp-Store-x64.msix` (signed by Microsoft) or `Rewarp-Setup-x64.exe` below. To update, click the bell in the app. Your clips and settings stay.
