@@ -46,11 +46,11 @@ fn plan(clip: &ClipRecord, secs: f32, o: CompressOptions) -> CompressPreview {
     preview_compress(source, o)
 }
 
-/// The clip fits as it is. Then only a smaller picture or frame rate is worth
-/// doing, or a clip Discord may not play (HEVC and AV1).
-fn is_pointless(clip: &ClipRecord, now_mb: f64, max_mb: u32, p: &CompressPreview) -> bool {
-    let same = p.width.min(p.height) >= clip.width.min(clip.height) && p.fps >= clip.fps;
-    f64::from(max_mb) >= now_mb && same && clip.codec == "H.264"
+/// The clip fits as it is. Then only a smaller picture or frame rate that was
+/// chosen is worth doing, or a clip Discord may not play (HEVC and AV1).
+pub(crate) fn is_pointless(clip: &ClipRecord, now_mb: f64, o: &CompressOptions) -> bool {
+    let smaller = (1..clip.width.min(clip.height)).contains(&o.height) || (1..clip.fps).contains(&o.fps);
+    f64::from(o.max_mb) >= now_mb && !smaller && clip.codec == "H.264"
 }
 
 /// Label of the button: "Compress", or how far it is.
@@ -135,7 +135,7 @@ fn card(ctx: &egui::Context, state: &mut RewarpUiState, f: &ViewerFrame, anchor:
                     more_options(ui, clip, &mut o);
                     ui.add_space(space::MD);
                     let p = plan(clip, secs, o);
-                    let pointless = is_pointless(clip, now_mb, o.max_mb, &p);
+                    let pointless = is_pointless(clip, now_mb, &o);
                     result_line(ui, &p, pointless);
                     ui.add_space(space::MD);
                     let b = Button::accent(tr_ui("Compress and copy")).full_width().enabled(!pointless);
@@ -257,7 +257,8 @@ fn more_options(ui: &mut Ui, clip: &ClipRecord, o: &mut CompressOptions) {
     }
 }
 
-/// What you get, as an estimate: "1080p 60fps · ~19.6 MB" and how good that looks.
+/// What you get, as an estimate: "About 1080p 60fps · 19.6 MB" and how good
+/// that looks. Hectic clips may get a smaller picture.
 fn result_line(ui: &mut Ui, p: &CompressPreview, pointless: bool) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::hover());
     ui.painter().rect_filled(r, Rounding::same(radius::MD), color::INSET);
@@ -266,7 +267,7 @@ fn result_line(ui: &mut Ui, p: &CompressPreview, pointless: bool) {
         ui.painter().text(left, egui::Align2::LEFT_CENTER, tr_ui("This clip is already smaller than that."), text::body(), color::TEXT_MUTED);
         return;
     }
-    let line = format!("{}p {}fps  \u{b7}  ~{}", p.width.min(p.height), p.fps, show_mb(p.mb));
+    let line = format!("{} {}p {}fps  \u{b7}  {}", tr_ui("About"), p.width.min(p.height), p.fps, show_mb(p.mb));
     ui.painter().text(left, egui::Align2::LEFT_CENTER, line, text::label(), color::TEXT);
     let (word, bars) = match p.quality {
         q if q >= 0.9 => ("Like the original", 4),
@@ -293,11 +294,14 @@ mod tests {
     #[test]
     fn small_clips_can_be_made_playable() {
         let clip = ClipRecord { codec: "HEVC".into(), ..crate::ui::viewer::tests::clip(1) };
-        let same = CompressPreview { width: clip.width, height: clip.height, fps: clip.fps, mb: 8.0, quality: 1.0 };
-        assert!(!is_pointless(&clip, 8.0, 20, &same));
+        let to = |max_mb, height, fps| CompressOptions { max_mb, height, fps, codec: CompressCodec::Auto };
+        assert!(!is_pointless(&clip, 8.0, &to(20, 0, 0)));
         let clip = ClipRecord { codec: "H.264".into(), ..clip };
-        assert!(is_pointless(&clip, 8.0, 20, &same));
-        assert!(!is_pointless(&clip, 30.0, 20, &same));
-        assert!(!is_pointless(&clip, 8.0, 20, &CompressPreview { fps: clip.fps / 2, ..same }));
+        let (height, fps) = (clip.width.min(clip.height), clip.fps);
+        assert!(is_pointless(&clip, 8.0, &to(20, 0, 0)));
+        assert!(is_pointless(&clip, 8.0, &to(20, height, fps)));
+        assert!(!is_pointless(&clip, 30.0, &to(20, 0, 0)));
+        assert!(!is_pointless(&clip, 8.0, &to(20, height / 2, 0)));
+        assert!(!is_pointless(&clip, 8.0, &to(20, 0, fps / 2)));
     }
 }
