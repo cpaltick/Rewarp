@@ -1,0 +1,88 @@
+name: Windows Build & Release (fork)
+
+# Builds the two programs and Setup on windows-latest and publishes a release
+# with a Windows zip. No signing secrets or Store steps are needed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.6.1-fork.1)"
+        required: true
+        default: "v2.6.1-fork.1"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    name: Build and publish Windows x64
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.inputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Get the newest stable Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Get Inno Setup
+        shell: pwsh
+        run: ./tools/get-inno-setup.ps1
+
+      - name: Build the programs and Setup
+        shell: pwsh
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          function Confirm-Ok { if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          cargo build --release --locked --bin rewarp --bin rewarp-recorder
+          Confirm-Ok
+          Copy-Item target/release/rewarp.exe dist/rewarp.exe -Force
+          Copy-Item target/release/rewarp-recorder.exe dist/rewarp-recorder.exe -Force
+          ./tools/sign.ps1 dist/rewarp.exe dist/rewarp-recorder.exe
+          Confirm-Ok
+          ./tools/setup.ps1
+          Confirm-Ok
+          ./tools/sign.ps1 dist/Rewarp-Setup-x64.exe
+          Confirm-Ok
+
+      - name: Make the Windows zip
+        shell: pwsh
+        run: |
+          $zip = "dist/Rewarp-$($env:TAG.TrimStart('v'))-windows-x64.zip"
+          $files = @("dist/rewarp.exe", "dist/rewarp-recorder.exe", "dist/Rewarp-Setup-x64.exe", "NOTICE.md", "LICENSE")
+          Compress-Archive -Path $files -DestinationPath $zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          "$hash  $(Split-Path $zip -Leaf)" | Set-Content -Encoding Ascii "$zip.sha256"
+          Get-Item $zip | Select-Object Name, Length
+
+      - name: Upload the zip as a workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-build-${{ github.event.inputs.tag }}
+          path: |
+            dist/Rewarp-*-windows-x64.zip
+            dist/Rewarp-*-windows-x64.zip.sha256
+          if-no-files-found: error
+
+      - name: Publish the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip="dist/Rewarp-${TAG#v}-windows-x64.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$zip" "$zip.sha256" --clobber
+          else
+            gh release create "$TAG" "$zip" "$zip.sha256" --title "Rewarp $TAG (cpaltick fork)" --notes-file RELEASE_NOTES.md --target "$GITHUB_SHA"
+          fi
