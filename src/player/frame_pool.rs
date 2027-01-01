@@ -8,7 +8,7 @@ use egui::{Color32, ColorImage};
 
 const PIXEL: usize = std::mem::size_of::<Color32>();
 /// Kept for the next frames, all sizes together.
-const MOST_BYTES: usize = 128 << 20;
+const MOST_BYTES: usize = 64 << 20;
 /// Memory this many times too large is left for a frame that needs it.
 const TOO_LARGE: usize = 3;
 
@@ -106,9 +106,9 @@ pub fn kept_frames_mb() -> usize {
 /// Small ones are kept few: going to fullscreen, those that wait are still
 /// small and look blurry there.
 pub(super) fn buffer_capacity_for_dims(w: u32, h: u32) -> usize {
-    const BUDGET: u64 = 96 * 1024 * 1024;
+    const BUDGET: u64 = 64 * 1024 * 1024;
     let frame = u64::from(w.max(1)) * u64::from(h.max(1)) * 4;
-    let most = if frame < 1920 * 1080 * 4 { 6 } else { 12 };
+    let most = if frame < 1920 * 1080 * 4 { 4 } else { 8 };
     (BUDGET / frame).clamp(2, most) as usize
 }
 
@@ -130,8 +130,8 @@ mod tests {
         assert_eq!(large.len(), 20_000);
         let c = pool.take(10_000);
         assert_eq!(c.as_ptr(), at);
-        assert_eq!(buffer_capacity_for_dims(1920, 1080), 12);
-        assert_eq!(buffer_capacity_for_dims(64, 64), 6);
+        assert_eq!(buffer_capacity_for_dims(1920, 1080), 8);
+        assert_eq!(buffer_capacity_for_dims(64, 64), 4);
     }
 
     #[test]
