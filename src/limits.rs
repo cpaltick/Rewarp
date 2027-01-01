@@ -31,9 +31,9 @@ pub fn editing_bytes() -> usize {
     }
 }
 
-/// An eighth of the memory.
+/// A sixteenth of the memory, so the game keeps the rest.
 fn by_the_pc(ram: u64) -> usize {
-    usize::try_from(ram / 8).unwrap_or(usize::MAX).clamp(512 * MB, 2048 * MB)
+    usize::try_from(ram / 16).unwrap_or(usize::MAX).clamp(256 * MB, 1024 * MB)
 }
 
 /// What the settings say, for this process. Costs nothing when nothing changed.
@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn memory_for_editing_goes_by_the_pc() {
         let gb = 1_u64 << 30;
-        assert_eq!([0, 2, 8, 16, 64].map(|n| by_the_pc(n * gb) / MB), [512, 512, 1024, 2048, 2048]);
+        assert_eq!([0, 2, 8, 16, 64].map(|n| by_the_pc(n * gb) / MB), [256, 256, 512, 1024, 1024]);
     }
 
     #[test]
