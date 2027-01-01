@@ -37,13 +37,15 @@ impl AppConfig {
         }
     }
 
-    /// Upper limits for the replay. Real use follows the real bitrate, so they
-    /// can be generous. What the memory has no room for waits on the drive.
+    /// Upper limits for the replay. Real use follows the real bitrate, so the
+    /// total can be generous. Only about one clip stays in memory; what has no
+    /// room there waits on the drive, so the clip stays as long and as good.
     pub fn replay_room(&self, source: (u32, u32)) -> Room {
         let ram = crate::win_ffi::physical_memory_bytes();
         let bytes = |mb: u64| usize::try_from(mb.saturating_mul(BYTES_PER_MB)).unwrap_or(usize::MAX);
-        let memory = self.ring_budget_mb(source, ram).min(self.chosen_mb());
-        Room { total: bytes(self.wish_mb(source).max(memory)), memory: bytes(memory) }
+        let total = self.ring_budget_mb(source, ram);
+        let memory = self.needed_mb(source).max(SMALLEST_RING_MB).min(total).min(self.chosen_mb());
+        Room { total: bytes(total.max(memory)), memory: bytes(memory) }
     }
 
     /// Quality mode can go far above its average in busy scenes, hence the
@@ -158,6 +160,7 @@ mod tests {
     #[test]
     fn estimates_per_setting() {
         check(|_| (), 101, 128, 330);
+        assert_eq!(with(|_| ()).replay_room(FULL_HD).memory / BYTES_PER_MB, 128);
         check(|c| c.video.quality = 20, 90, 117, 297);
         check(|c| c.video.quality = 14, 180, 207, 567);
         check(|c| c.video.quality = 28, 36, 63, 135);
