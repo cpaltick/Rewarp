@@ -46,6 +46,13 @@ fn plan(clip: &ClipRecord, secs: f32, o: CompressOptions) -> CompressPreview {
     preview_compress(source, o)
 }
 
+/// The clip fits as it is. Then only a smaller picture or frame rate is worth
+/// doing, or a clip Discord may not play (HEVC and AV1).
+fn is_pointless(clip: &ClipRecord, now_mb: f64, max_mb: u32, p: &CompressPreview) -> bool {
+    let same = p.width.min(p.height) >= clip.width.min(clip.height) && p.fps >= clip.fps;
+    f64::from(max_mb) >= now_mb && same && clip.codec == "H.264"
+}
+
 /// Label of the button: "Compress", or how far it is.
 pub(super) fn label(state: &RewarpUiState) -> String {
     match &state.waiting.compress {
@@ -127,11 +134,8 @@ fn card(ctx: &egui::Context, state: &mut RewarpUiState, f: &ViewerFrame, anchor:
                     custom_size(ui, &mut o.max_mb);
                     more_options(ui, clip, &mut o);
                     ui.add_space(space::MD);
-                    // Only a smaller picture or frame rate is worth doing then.
                     let p = plan(clip, secs, o);
-                    let fits = f64::from(o.max_mb) >= now_mb;
-                    let same = p.width.min(p.height) >= clip.width.min(clip.height) && p.fps >= clip.fps;
-                    let pointless = fits && same;
+                    let pointless = is_pointless(clip, now_mb, o.max_mb, &p);
                     result_line(ui, &p, pointless);
                     ui.add_space(space::MD);
                     let b = Button::accent(tr_ui("Compress and copy")).full_width().enabled(!pointless);
@@ -279,4 +283,21 @@ fn result_line(ui: &mut Ui, p: &CompressPreview, pointless: bool) {
         x -= 5.0;
     }
     ui.painter().text(Pos2::new(x - space::XS, r.center().y), egui::Align2::RIGHT_CENTER, tr_ui(word), text::body(), color::TEXT_MUTED);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small HEVC clip can be made into one that Discord plays on a PC.
+    #[test]
+    fn small_clips_can_be_made_playable() {
+        let clip = ClipRecord { codec: "HEVC".into(), ..crate::ui::viewer::tests::clip(1) };
+        let same = CompressPreview { width: clip.width, height: clip.height, fps: clip.fps, mb: 8.0, quality: 1.0 };
+        assert!(!is_pointless(&clip, 8.0, 20, &same));
+        let clip = ClipRecord { codec: "H.264".into(), ..clip };
+        assert!(is_pointless(&clip, 8.0, 20, &same));
+        assert!(!is_pointless(&clip, 30.0, 20, &same));
+        assert!(!is_pointless(&clip, 8.0, 20, &CompressPreview { fps: clip.fps / 2, ..same }));
+    }
 }

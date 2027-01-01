@@ -303,13 +303,14 @@ mod quality_checks {
         (sum / f64::from(n), err as f64 / (f64::from(n) * 64.0))
     }
 
-    /// `20`, `20:720`, `20:1080:30`, `20:0:0:h264`.
+    /// `20`, `20:720`, `20:1080:30`, `20:0:0:hevc`.
     fn options(s: &str) -> CompressOptions {
         let mut p = s.split(':');
         let mut num = || p.next().and_then(|v| v.parse().ok()).unwrap_or(0);
         let (max_mb, height, fps) = (num(), num(), num());
         let codec = match p.next() {
             Some("h264") => CompressCodec::H264,
+            Some("hevc") => CompressCodec::Hevc,
             Some("av1") => CompressCodec::Av1,
             _ => CompressCodec::Auto,
         };

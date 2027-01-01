@@ -55,9 +55,9 @@ fn quality(codec: CompressCodec, s: &CompressSource, w: u32, h: u32, fps: u32, b
 /// The bitrate at which a fast game clip looks clean.
 fn need(codec: CompressCodec, w: u32, h: u32, fps: u32) -> f64 {
     let full = match codec {
-        CompressCodec::H264 => 3.2e6,
+        CompressCodec::Auto | CompressCodec::H264 => 3.2e6,
         CompressCodec::Av1 => 2.0e6,
-        _ => 2.2e6,
+        CompressCodec::Hevc => 2.2e6,
     };
     let pixels = f64::from(w) * f64::from(h) / (1920.0 * 1080.0);
     full * pixels.powf(0.6) * (f64::from(fps) / 60.0).powf(0.6)
@@ -80,7 +80,7 @@ fn lighter(codec: CompressCodec, s: &CompressSource, o: &CompressOptions, (w, h)
 /// clip or than what encoders take.
 fn scaled(s: &CompressSource, h: u32, codec: CompressCodec) -> (u32, u32) {
     let (sw, sh) = (f64::from(s.width.max(16)), f64::from(s.height.max(16)));
-    let max = if codec == CompressCodec::H264 { 4096.0 } else { 8192.0 };
+    let max = if matches!(codec, CompressCodec::Auto | CompressCodec::H264) { 4096.0 } else { 8192.0 };
     let short = sw.min(sh);
     let want = if h == 0 { short } else { f64::from(h).min(short) };
     let k = (want / short).min(max / sw).min(max / sh);
@@ -106,7 +106,7 @@ fn other_bytes(secs: f64, fps: u32, audio_bps: u32) -> f64 {
 }
 
 pub(super) fn make(s: CompressSource, o: CompressOptions, has_audio: bool) -> Plan {
-    let codec = if o.codec == CompressCodec::Auto { CompressCodec::Hevc } else { o.codec };
+    let codec = if o.codec == CompressCodec::Auto { CompressCodec::H264 } else { o.codec };
     let secs = f64::from(s.secs.max(0.3));
     // Never above the clip's own size: that adds bytes, not detail.
     let own = match s.bytes {
@@ -166,7 +166,6 @@ pub fn preview_compress(clip: CompressSource, o: CompressOptions) -> CompressPre
         height: p.height,
         fps: p.fps,
         mb: bytes / 1_048_576.0,
-        hevc: matches!(o.codec, CompressCodec::Auto | CompressCodec::Hevc),
         quality: p.quality,
     }
 }
@@ -285,10 +284,9 @@ mod tests {
     #[test]
     fn h264_needs_more_bits_for_the_same_look() {
         let c = clip(1920, 1080, 60, 60.0, 20.0);
-        let hevc = preview_compress(c, auto(20));
-        let h264 = preview_compress(c, CompressOptions { codec: CompressCodec::H264, ..auto(20) });
-        assert!(hevc.quality > h264.quality);
-        assert!(hevc.hevc && !h264.hevc);
+        let quality = |codec| preview_compress(c, CompressOptions { codec, ..auto(20) }).quality;
+        assert!(quality(CompressCodec::Hevc) > quality(CompressCodec::H264));
+        assert_eq!(quality(CompressCodec::Auto), quality(CompressCodec::H264));
     }
 
     #[test]

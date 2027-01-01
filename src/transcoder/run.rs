@@ -125,9 +125,8 @@ impl Job<'_> {
         let o = self.options;
         let codec = crate::remuxer::probe_mp4_metadata(self.src).map(|m| m.codec).unwrap_or_default();
         let codec_ok = match o.codec {
-            CompressCodec::Auto => codec == "HEVC" || codec == "H.264",
+            CompressCodec::Auto | CompressCodec::H264 => codec == "H.264",
             CompressCodec::Hevc => codec == "HEVC",
-            CompressCodec::H264 => codec == "H.264",
             CompressCodec::Av1 => codec == "AV1",
         };
         codec_ok
@@ -164,11 +163,7 @@ impl Job<'_> {
 
     /// Goes down the list of encoders until one delivers.
     fn encode_any(&self, info: &Info, clip: CompressSource, start: f64, end: f64) -> Result<Temp, String> {
-        let wanted = match self.options.codec {
-            CompressCodec::H264 => VideoCodec::H264,
-            CompressCodec::Av1 => VideoCodec::Av1,
-            _ => VideoCodec::Hevc,
-        };
+        let wanted = wanted(self.options.codec);
         let gpu = match Gpu::new() {
             Ok(g) => Some(g),
             Err(e) => {
@@ -317,6 +312,15 @@ impl Job<'_> {
     }
 }
 
+/// The format to encode in first.
+fn wanted(codec: CompressCodec) -> VideoCodec {
+    match codec {
+        CompressCodec::Auto | CompressCodec::H264 => VideoCodec::H264,
+        CompressCodec::Hevc => VideoCodec::Hevc,
+        CompressCodec::Av1 => VideoCodec::Av1,
+    }
+}
+
 /// Frames per second that will really be encoded: clips have dropped frames,
 /// and the encoder spreads its bits by this number.
 fn average_fps(info: &Info, start: f64, end: f64, fps: u32) -> f64 {
@@ -340,6 +344,10 @@ mod tests {
 
     /// One second of H.264 that nobody could decode, which nothing here does.
     fn clip(path: &Path, container: ContainerFormat) {
+        clip_in(path, container, VideoCodec::H264);
+    }
+
+    fn clip_in(path: &Path, container: ContainerFormat, codec: VideoCodec) {
         let key: Vec<u8> = [&[0, 0, 0, 1, 0x67, 0x64, 0, 42, 1][..], &[0, 0, 0, 1, 0x68, 1, 2], &[0, 0, 0, 1, 0x65, 9, 9]].concat();
         let packets: Vec<EncodedPacket> = (0..30_i64)
             .map(|n| EncodedPacket {
@@ -351,8 +359,38 @@ mod tests {
                 data: if n == 0 { key.clone() } else { vec![0, 0, 0, 1, 0x41, 9, 9] }.into(),
             })
             .collect();
-        let format = StreamFormat { width: 640, height: 360, fps: 30, codec: VideoCodec::H264 };
+        let format = StreamFormat { width: 640, height: 360, fps: 30, codec };
         save_packets(path, &packets, format, container, None).unwrap();
+    }
+
+    /// Discord on a PC often cannot play HEVC, so a small copy never is.
+    #[test]
+    fn small_copies_play_everywhere() {
+        let first = wanted(CompressCodec::Auto);
+        assert!(attempts(first).iter().all(|(_, codec)| *codec == VideoCodec::H264));
+
+        let dir = std::env::temp_dir().join(format!("rewarp-plays-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (progress, cancel) = (Arc::default(), AtomicBool::new(false));
+        let info = Info { width: 640, height: 360, turn: Default::default(), fps: 30, secs: 1.0, sound: Vec::new(), times: Vec::new() };
+        for (codec, stays) in [(VideoCodec::H264, true), (VideoCodec::Hevc, false)] {
+            let src = dir.join(format!("{codec:?}.mp4"));
+            clip_in(&src, ContainerFormat::Mp4, codec);
+            let job = Job {
+                src: &src,
+                out: &src,
+                options: CompressOptions { max_mb: 10, height: 0, fps: 0, codec: CompressCodec::Auto },
+                trim: None,
+                secs_hint: 1.0,
+                progress: &progress,
+                cancel: &cancel,
+                stem_gains: None,
+                force: Force::default(),
+            };
+            assert_eq!(job.fits_already(&info, 1_000), stays, "{codec:?}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
