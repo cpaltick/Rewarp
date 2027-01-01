@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn estimates_per_setting() {
         check(|_| (), 101, 128, 330);
-        assert_eq!(with(|_| ()).replay_room(FULL_HD).memory / BYTES_PER_MB, 128);
+        assert_eq!(with(|_| ()).replay_room(FULL_HD).memory as u64 / BYTES_PER_MB, 128);
         check(|c| c.video.quality = 20, 90, 117, 297);
         check(|c| c.video.quality = 14, 180, 207, 567);
         check(|c| c.video.quality = 28, 36, 63, 135);
