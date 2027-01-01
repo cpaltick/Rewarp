@@ -1,20 +1,12 @@
-Fixes for the player, the storage limit and the Microsoft Store version.
+Lighter memory use for recording and the editor. Same features, same video quality.
+
+**This is a changed version of Rewarp**, a fork by cpaltick based on [reqonn/Rewarp](https://github.com/reqonn/Rewarp). All credit for Rewarp goes to reqonn, BioBuch and contributors.
 
 ### Improved
-- Question in Storage settings before your oldest clips are deleted
-- Copy and Compress in the right-click menu keep your trim
-- Microsoft Store version can remove the version from the website for you
-- Recorder starts again after an update from the Microsoft Store
-- Message when your PC has no graphics driver
+- Replay buffer keeps about one clip in memory and moves older footage to the drive: about 330 MB to 128 MB at 1080p60 by default
+- Editor memory budget now uses one sixteenth of RAM (1 GB on 32 GB) instead of one eighth (2 GB)
+- Playback frame pool and queue cut from 128 MB to 64 MB, and from 96 MB to 64 MB
 
-### Fixed
-- Player asking to discard changes after you turn off sounds, copy or compress
-- Trims lost when saving, copying or compressing failed
-- Clips deleted when a new clips folder or an import is over your storage limit
-- Trim ignored by "Make a montage"
-- Compress window staying open in full screen
-- Recording not working for a second Windows user on the same PC
+**To install:** download `Rewarp-2.6.1-windows-x64.zip`, unpack it, and run `Rewarp-Setup-x64.exe` (or run `rewarp.exe` directly). This build is not code-signed. Source code is at [cpaltick/Rewarp](https://github.com/cpaltick/Rewarp).
 
-**To install:** get Rewarp from the [Microsoft Store](https://apps.microsoft.com/detail/9PHSC4N4824L). Without the Store: `Rewarp-Store-x64.msix` (signed by Microsoft) or `Rewarp-Setup-x64.exe` below. To update, click the bell in the app. Your clips and settings stay.
-
-[Switch to the Store version](https://github.com/reqonn/Rewarp#switch-to-the-store-version) · [Report a problem](https://github.com/reqonn/Rewarp/issues) · [Privacy](https://github.com/reqonn/Rewarp/blob/main/docs/PRIVACY.md) · [Code signing](https://github.com/reqonn/Rewarp/blob/main/docs/CODE_SIGNING.md)
+Credit: Rewarp by [reqonn](https://github.com/reqonn/Rewarp), inspired by [BioBuch/Rewind](https://github.com/BioBuch/Rewind). GPL-3.0 with the extra terms in NOTICE.md.
