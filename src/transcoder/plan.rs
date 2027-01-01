@@ -84,10 +84,11 @@ fn lighter(codec: CompressCodec, s: &CompressSource, o: &CompressOptions, (w, h)
 /// clip or than what encoders take.
 fn scaled(s: &CompressSource, h: u32, codec: CompressCodec) -> (u32, u32) {
     let (sw, sh) = (f64::from(s.width.max(16)), f64::from(s.height.max(16)));
-    let max = if matches!(codec, CompressCodec::Auto | CompressCodec::H264) { 4096.0 } else { 8192.0 };
+    // Windows plays H.264 up to 4096x2304.
+    let (max_long, max_short) = if matches!(codec, CompressCodec::Auto | CompressCodec::H264) { (4096.0, 2304.0) } else { (8192.0, 8192.0) };
     let short = sw.min(sh);
     let want = if h == 0 { short } else { f64::from(h).min(short) };
-    let k = (want / short).min(max / sw).min(max / sh);
+    let k = (want / short).min(max_long / sw.max(sh)).min(max_short / short);
     let even = |v: f64| ((v / 2.0).round() as u32 * 2).max(16);
     if k >= 1.0 {
         return ((sw as u32 & !1).max(16), (sh as u32 & !1).max(16));
@@ -223,6 +224,16 @@ mod tests {
         assert_eq!(height(30.0, 0.4), 1080);
         assert!(height(30.0, 1.3) <= 720);
         assert!(height(60.0, 0.4) > height(60.0, 1.3));
+    }
+
+    #[test]
+    fn large_h264_stays_playable_on_windows() {
+        for (w, h) in [(3840, 2400), (2400, 3840), (5120, 2880), (7680, 2160)] {
+            let p = make(clip(w, h, 60, 10.0, 100.0), CompressOptions { height: w.min(h), ..auto(1000) }, true, 1.0);
+            assert!(p.width.max(p.height) <= 4096 && p.width.min(p.height) <= 2304, "{p:?}");
+        }
+        let p = make(clip(3840, 2160, 60, 10.0, 100.0), CompressOptions { height: 2160, ..auto(1000) }, true, 1.0);
+        assert_eq!((p.width, p.height), (3840, 2160));
     }
 
     #[test]

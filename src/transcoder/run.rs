@@ -209,7 +209,7 @@ impl Job<'_> {
         };
         let limit = plan::limit_bytes(options.max_mb) as f64;
         let demand = match gpu {
-            Some(gpu) if backend == Backend::Nvenc => self.demand(info, gpu, (start, end)),
+            Some(gpu) if backend == Backend::Nvenc && gpu.is_nvidia() => self.demand(info, gpu, (start, end))?,
             _ => 1.0,
         };
         let mut plan = plan::make(clip, options, !info.sound.is_empty(), demand);
@@ -249,19 +249,20 @@ impl Job<'_> {
 
     /// How hard the clip is to compress. Not needed when its picture size and
     /// frame rate are chosen already.
-    fn demand(&self, info: &Info, gpu: &Gpu, part: (f64, f64)) -> f64 {
+    fn demand(&self, info: &Info, gpu: &Gpu, part: (f64, f64)) -> Result<f64, String> {
         if self.options.height > 0 && self.options.fps > 0 {
-            return 1.0;
+            return Ok(1.0);
         }
         let temp = Temp::new(self.out);
         match demand::measure(self.src, info, gpu, part, &temp.0, &|| self.cancelled()) {
             Ok(demand) => {
                 crate::log::info("transcode", &format!("needs {demand:.2} times the usual bits"));
-                demand
+                Ok(demand)
             }
+            Err(_) if self.cancelled() => Err(CANCELLED.to_owned()),
             Err(e) => {
                 crate::log::warn("transcode", &format!("the clip could not be measured: {e}"));
-                1.0
+                Ok(1.0)
             }
         }
     }
