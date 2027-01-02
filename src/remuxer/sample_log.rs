@@ -19,6 +19,7 @@ const BUFFER: usize = 64 << 10;
 const DELETE_ON_CLOSE: u32 = 0x0400_0000;
 const NOT_INDEXED: u32 = 0x2000;
 const SHARE_DELETE: u32 = 4;
+const SHARE_READ: u32 = 1;
 
 static MADE: AtomicU64 = AtomicU64::new(0);
 
@@ -130,7 +131,7 @@ fn scratch() -> io::Result<(PathBuf, File)> {
             .read(true)
             .write(true)
             .create_new(true)
-            .share_mode(SHARE_DELETE)
+            .share_mode(SHARE_READ | SHARE_DELETE)
             .attributes(NOT_INDEXED)
             .custom_flags(DELETE_ON_CLOSE)
             .open(&path);
