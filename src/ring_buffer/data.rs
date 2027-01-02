@@ -101,11 +101,6 @@ impl PacketData {
         read_at(file, *offset, bytes)
     }
 
-    pub(crate) fn nothing() -> Self {
-        static NOTHING: OnceLock<Arc<[u8]>> = OnceLock::new();
-        Self::Memory(NOTHING.get_or_init(|| Arc::from([])).clone())
-    }
-
     pub fn len(&self) -> usize {
         match self {
             Self::Memory(bytes) => bytes.len(),
