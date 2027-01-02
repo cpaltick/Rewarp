@@ -9,9 +9,10 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 
 use super::aac::{AacEncoder, BEST_BYTES_PER_SEC};
-use super::mp4_boxes::{begin_mdat, box_bytes, build_aac_stsd, build_moov, build_video_stsd, file_type, finish_mdat, MDAT_START, SOUND_RATE};
-use super::mp4_mux::{frame_durations, ClipTrack, SHORTEST_SOUND, SHORTEST_SPAN, VIDEO_TIMESCALE};
+use super::mp4_boxes::{begin_mdat, box_bytes, build_aac_stsd, build_video_stsd, file_type, finish_mdat, write_moov, Kind, LiveTrack, MDAT_START, SOUND_RATE};
+use super::mp4_mux::{FrameTicks, SHORTEST_LAST_FRAME, SHORTEST_SOUND, SHORTEST_SPAN, VIDEO_TIMESCALE};
 use super::pcm::{frames_in, place_in, FRAME_BYTES, JITTER};
+use super::sample_log::SampleLog;
 use super::sound::{can_be_heard, name_of};
 use super::video_nals::ParamSets;
 use super::{MuxedSample, MIX_TRACK_NAME};
@@ -73,13 +74,14 @@ struct Encoded {
     /// Packets of silence still to come before the first one. Each lies in the
     /// file by itself: Windows plays nothing when they share one place.
     late: usize,
-    samples: Vec<MuxedSample>,
+    samples: SampleLog,
 }
 
 impl Encoded {
     fn new(done: usize) -> Given<Self> {
         let aac = AacEncoder::new(BEST_BYTES_PER_SEC).ok_or("Windows has no AAC encoder")?;
-        Ok(Self { aac, late: done / PACKET, samples: Vec::new() })
+        let samples = SampleLog::new().map_err(|_| "the sample table could not be made")?;
+        Ok(Self { aac, late: done / PACKET, samples })
     }
 
     fn push(&mut self, owner: Owner, pcm: &[u8], last: bool, out: &mut Vec<Batch>) -> Given<()> {
@@ -160,9 +162,17 @@ pub(crate) struct LiveClip {
     separate: Option<AppNames>,
     params: ParamSets,
     first: Option<EncodedPacket>,
-    /// Every picture in the file, without its data.
-    pictures: Vec<EncodedPacket>,
-    samples: Vec<MuxedSample>,
+    /// Where the picture track begins, in 100 ns; 0 before the first picture.
+    start_100ns: i64,
+    /// How long the pictures that are in the file last so far, in ticks.
+    ticks: Option<FrameTicks>,
+    /// The newest picture in the file. The next one sets how long it lasts.
+    pending: Option<MuxedSample>,
+    /// When the newest picture began and how long the encoder said it shows.
+    last_frame: (i64, i64),
+    /// Every picture in the file, without its data. Lies on disk, so that the
+    /// memory does not grow with the length of the recording.
+    pictures: SampleLog,
     video_end: i64,
     /// The encoder began anew: only a key frame can go on.
     began_anew: bool,
@@ -175,13 +185,33 @@ pub(crate) struct LiveClip {
     _session: MediaFoundation,
 }
 
+/// One track of a finished recording: its small boxes and its tables on disk.
+struct Part {
+    /// Name and whether it is on; `None` for video.
+    sound: Option<(String, bool)>,
+    size: (u32, u32),
+    timescale: u32,
+    stsd: Vec<u8>,
+    samples: SampleLog,
+}
+
+impl Part {
+    fn live(&self) -> LiveTrack<'_> {
+        let kind = match &self.sound {
+            Some((name, on)) => Kind::Sound { name, on: *on },
+            None => Kind::Video { width: self.size.0, height: self.size.1, turned: None },
+        };
+        LiveTrack { kind, timescale: self.timescale, ticks: self.samples.ticks(), stsd: &self.stsd, samples: &self.samples }
+    }
+}
+
 /// What is known of the finished clip.
 pub(crate) struct Finished {
     pub format: StreamFormat,
     pub start_100ns: i64,
     pub end_100ns: i64,
     pub tracks: usize,
-    pub moov: Vec<u8>,
+    parts: Vec<Part>,
 }
 
 impl LiveClip {
@@ -191,8 +221,11 @@ impl LiveClip {
             separate,
             params: ParamSets::default(),
             first: None,
-            pictures: Vec::new(),
-            samples: Vec::new(),
+            start_100ns: 0,
+            ticks: None,
+            pending: None,
+            last_frame: (0, 0),
+            pictures: SampleLog::new().ok()?,
             video_end: 0,
             began_anew: true,
             sources: Vec::new(),
@@ -226,8 +259,9 @@ impl LiveClip {
             }
             self.began_anew = false;
         }
-        if let Some(last) = self.pictures.last() {
-            if packet.pts_100ns <= last.pts_100ns {
+        if self.pending.is_some() {
+            let last = self.last_frame.0;
+            if packet.pts_100ns <= last {
                 return Err("the pictures are not in order");
             }
             if is_pause(self.video_end, packet.pts_100ns) {
@@ -243,12 +277,21 @@ impl LiveClip {
         if !stored.ends_with(&sample) {
             // The first one has the setup of the decoder in between, which goes into
             // the tables. All others are taken as they are.
-            if !self.pictures.is_empty() {
+            if self.pending.is_some() {
                 return Err("a picture has an unusual form");
             }
             out.extend(batch(Owner::Picture, std::slice::from_ref(&sample)));
         }
-        self.samples.push(MuxedSample {
+        if self.ticks.is_none() {
+            self.start_100ns = packet.pts_100ns;
+            self.ticks = Some(FrameTicks::new(packet.pts_100ns));
+        }
+        if let Some(previous) = self.pending.take() {
+            let length = self.ticks.as_mut().map_or(1, |ticks| ticks.until(packet.pts_100ns));
+            let placed = self.pictures.push(previous.offset, previous.size, length, previous.is_sync);
+            placed.map_err(|_| "the sample table could not be written")?;
+        }
+        self.pending = Some(MuxedSample {
             offset: offset + stored.len().saturating_sub(sample.len()) as u64,
             size: sample.len() as u32,
             duration_ticks: 0,
@@ -256,17 +299,17 @@ impl LiveClip {
             is_sync: key,
         });
         self.video_end = self.video_end.max(packet.end_100ns());
-        self.pictures.push(EncodedPacket { data: PacketData::nothing(), ..packet.clone() });
+        self.last_frame = (packet.pts_100ns, packet.duration_100ns);
         self.encode_until(place_in(packet.pts_100ns, self.start()) - DELAY, &mut out)?;
         Ok(out)
     }
 
     fn start(&self) -> i64 {
-        self.pictures.first().map_or(0, |p| p.pts_100ns)
+        self.start_100ns
     }
 
     pub fn sound(&mut self, packet: &EncodedPacket) -> Given<()> {
-        if self.pictures.is_empty() {
+        if self.pending.is_none() {
             return Err("sound came before the first picture");
         }
         if is_pause(self.video_end, packet.pts_100ns) {
@@ -346,24 +389,24 @@ impl LiveClip {
     }
 
     /// The batch is in the file, at `offset`.
-    pub fn placed(&mut self, batch: &Batch, mut offset: u64) {
+    pub fn placed(&mut self, batch: &Batch, mut offset: u64) -> Given<()> {
         if batch.owner == Owner::Picture {
-            self.samples.last_mut().into_iter().for_each(|sample| sample.offset = offset);
-            return;
-        }
-        let samples = batch.sizes.iter().map(|&size| {
-            offset += u64::from(size);
-            MuxedSample { offset: offset - u64::from(size), size, duration_ticks: PACKET as u32, cts_offset: 0, is_sync: true }
-        });
-        let samples: Vec<_> = samples.collect();
-        match batch.owner {
-            Owner::Picture => {}
-            Owner::Mix => self.mix.iter_mut().for_each(|mix| mix.samples.extend_from_slice(&samples)),
-            Owner::Track(kind) => {
-                let own = self.sources.iter_mut().find(|s| s.kind == kind).and_then(|s| s.own.as_mut());
-                own.into_iter().for_each(|own| own.samples.extend_from_slice(&samples));
+            if let Some(sample) = &mut self.pending {
+                sample.offset = offset;
             }
+            return Ok(());
         }
+        let log = match batch.owner {
+            Owner::Picture => return Ok(()),
+            Owner::Mix => self.mix.as_mut().map(|mix| &mut mix.samples),
+            Owner::Track(kind) => self.sources.iter_mut().find(|s| s.kind == kind).and_then(|s| s.own.as_mut()).map(|own| &mut own.samples),
+        };
+        let Some(log) = log else { return Ok(()) };
+        for &size in &batch.sizes {
+            log.push(offset, size, PACKET as u32, true).map_err(|_| "the sample table could not be written")?;
+            offset += u64::from(size);
+        }
+        Ok(())
     }
 
     /// Encodes the rest. These batches have to be placed before `finish`.
@@ -385,27 +428,28 @@ impl LiveClip {
         Ok(out)
     }
 
-    /// The tables. `None` without a picture.
+    /// The tables. `None` without a picture, or when they cannot be made.
     pub fn finish(mut self) -> Option<Finished> {
         let (start, format) = (self.start(), self.format);
-        self.pictures.first()?;
-        let shown: Vec<&EncodedPacket> = self.pictures.iter().collect();
-        for (sample, ticks) in self.samples.iter_mut().zip(frame_durations(&shown, start)) {
-            sample.duration_ticks = ticks;
-        }
-        let mut tracks = vec![ClipTrack {
+        let last = self.pending.take()?;
+        let (last_pts, last_duration) = self.last_frame;
+        let end = last_pts.saturating_add(last_duration.max(SHORTEST_LAST_FRAME));
+        let length = self.ticks.as_mut()?.until(end);
+        self.pictures.push(last.offset, last.size, length, last.is_sync).ok()?;
+        self.pictures.flush().ok()?;
+        let video_stsd = build_video_stsd(format.codec, format.width, format.height, &self.params);
+        let mut parts = vec![Part {
             sound: None,
             size: (format.width, format.height),
-            turned: None,
             timescale: VIDEO_TIMESCALE,
-            stsd: build_video_stsd(format.codec, format.width, format.height, &self.params),
-            samples: self.samples,
+            stsd: video_stsd,
+            samples: self.pictures,
         }];
-        let track = |name: &str, on: bool, sound: Encoded| {
-            ClipTrack::sound(name, on, SOUND_RATE, build_aac_stsd(&sound.aac.config), sound.samples)
-        };
-        if let Some(mix) = self.mix {
-            tracks.push(track(MIX_TRACK_NAME, true, mix));
+        if let Some(mut mix) = self.mix.take() {
+            mix.samples.flush().ok()?;
+            let stsd = build_aac_stsd(&mix.aac.config);
+            let sound = Some((MIX_TRACK_NAME.to_string(), true));
+            parts.push(Part { sound, size: (0, 0), timescale: SOUND_RATE, stsd, samples: mix.samples });
         }
         if self.sources.len() > 1 {
             // As in the slow way: nobody needs a track of nothing.
@@ -420,20 +464,51 @@ impl LiveClip {
         });
         if let Some(names) = &self.separate {
             for source in self.sources {
-                tracks.push(track(name_of(source.kind, names), false, source.own?));
+                let mut own = source.own?;
+                own.samples.flush().ok()?;
+                let stsd = build_aac_stsd(&own.aac.config);
+                let sound = Some((name_of(source.kind, names).to_string(), false));
+                parts.push(Part { sound, size: (0, 0), timescale: SOUND_RATE, stsd, samples: own.samples });
             }
         }
-        let tracks: Vec<_> = tracks.iter().map(ClipTrack::described).collect();
-        let moov = box_bytes(*b"moov", &build_moov(&tracks, false));
-        Some(Finished { tracks: tracks.len(), format, start_100ns: start, end_100ns: self.video_end, moov })
+        let tracks = parts.len();
+        Some(Finished { format, start_100ns: start, end_100ns: self.video_end, tracks, parts })
+    }
+}
+
+/// 64-bit FNV-1a, as `files::sum_of` hashes the tables of a recording.
+const SUM_START: u64 = 0xcbf2_9ce4_8422_2325;
+const SUM_FACTOR: u64 = 0x100_0000_01b3;
+
+/// Passes on what it is given and counts it and hashes it on the way.
+struct Hashed<W: Write> {
+    inner: W,
+    sum: u64,
+    len: u64,
+}
+
+impl<W: Write> Write for Hashed<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.inner.write_all(bytes)?;
+        self.sum = bytes.iter().fold(self.sum, |sum, b| (sum ^ u64::from(*b)).wrapping_mul(SUM_FACTOR));
+        self.len += bytes.len() as u64;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
     }
 }
 
 impl Finished {
     /// Behind everything else in the file, which began with [`begin_file`].
-    pub fn write_tables(&self, w: &mut BufWriter<File>, mdat: u64) -> Result<(), String> {
+    /// Gives the length of the tables and their FNV, as `files::sum_of` makes it.
+    pub fn write_tables(&mut self, w: &mut BufWriter<File>, mdat: u64) -> Result<(u64, u64), String> {
         finish_mdat(w, mdat)?;
-        w.write_all(&self.moov).map_err(|e| format!("write moov: {e}"))
+        let mut hashed = Hashed { inner: w, sum: SUM_START, len: 0 };
+        let tracks: Vec<_> = self.parts.iter().map(Part::live).collect();
+        write_moov(&mut hashed, &tracks).map_err(|e| format!("write moov: {e}"))?;
+        Ok((hashed.len, hashed.sum))
     }
 }
 
