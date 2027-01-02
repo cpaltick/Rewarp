@@ -4,7 +4,7 @@
 //! MP4 cannot be finished, or after a crash, nothing is missing to save the
 //! recording from its packets.
 
-use super::files::{sound_path, sum_of, write_spool_meta};
+use super::files::{sound_path, write_spool_meta};
 use super::writer::put_record;
 use super::{ReadyClip, SpoolMeta, HEADER_LEN, KIND_ENCODED, KIND_END, KIND_PICTURE, LOG, SECOND, SHORTEST};
 use crate::log;
@@ -124,9 +124,8 @@ impl LiveFile {
     fn put_batches(&mut self, file: &mut BufWriter<File>, mut at: u64, batches: &[Batch]) -> Result<u64, String> {
         for batch in batches {
             let len = put_record(file, KIND_ENCODED, [0, 0, 1], false, &batch.bytes)?;
-            if let Some(clip) = &mut self.clip {
-                clip.placed(batch, at + HEADER_LEN as u64);
-            }
+            let place = at + HEADER_LEN as u64;
+            let _ = self.with(|clip| clip.placed(batch, place));
             at += len;
         }
         Ok(at)
@@ -142,7 +141,7 @@ impl LiveFile {
     pub fn end(&mut self, file: &mut BufWriter<File>, at: u64) -> Result<(), String> {
         let Some(batches) = self.with(LiveClip::last_sound) else { return Ok(()) };
         let at = self.put_batches(file, at, &batches)?;
-        let Some(done) = self.clip.take().and_then(LiveClip::finish) else { return Ok(()) };
+        let Some(mut done) = self.clip.take().and_then(LiveClip::finish) else { return Ok(()) };
         if done.end_100ns.saturating_sub(done.start_100ns) < SHORTEST {
             return Ok(());
         }
@@ -151,9 +150,9 @@ impl LiveFile {
         header[0] = KIND_END;
         header[17] = 1;
         file.write_all(&header).map_err(|e| format!("write spool failed: {e}"))?;
-        done.write_tables(file, self.mdat)?;
+        let (tables, tables_sum) = done.write_tables(file, self.mdat)?;
         file.flush().and_then(|()| file.get_ref().sync_all()).map_err(|e| format!("save spool failed: {e}"))?;
-        let whole = at + HEADER_LEN as u64 + done.moov.len() as u64;
+        let whole = at + HEADER_LEN as u64 + tables;
         if file.get_ref().metadata().map(|m| m.len()).ok() != Some(whole) {
             return Err("the finished recording has the wrong length".into());
         }
@@ -163,8 +162,8 @@ impl LiveFile {
             end_100ns: done.end_100ns,
             tracks: done.tracks,
             bytes: whole,
-            tables: done.moov.len() as u64,
-            tables_sum: sum_of(&done.moov),
+            tables,
+            tables_sum,
         });
         write_spool_meta(&self.path, &self.meta).map_err(|e| format!("write details failed: {e}"))
     }
