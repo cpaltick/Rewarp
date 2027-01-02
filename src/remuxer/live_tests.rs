@@ -446,16 +446,67 @@ fn sound_that_begins_after_hours_loses_nothing() {
     assert!(tracks.iter().all(|t| (length(t) - (hours as f64 + 6.0)).abs() < 0.1));
 }
 
-/// Private memory of this program, in bytes.
-fn memory_bytes() -> u64 {
-    use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-    use windows::Win32::System::Threading::GetCurrentProcess;
-    let mut counters = PROCESS_MEMORY_COUNTERS::default();
-    let size = std::mem::size_of_val(&counters) as u32;
-    // SAFETY: fills the struct whose size it is given.
-    let _ = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
-    counters.PagefileUsage as u64
+/// Counts the bytes each thread holds: given and not yet given back. Test
+/// threads run side by side, so the memory of the whole program would tell
+/// nothing about one of them.
+mod counted {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static HELD: Cell<isize> = const { Cell::new(0) };
+    }
+
+    pub struct Allocator;
+
+    unsafe impl GlobalAlloc for Allocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: the layout is passed on as it is given.
+            let at = unsafe { System.alloc(layout) };
+            if !at.is_null() {
+                add(layout.size() as isize);
+            }
+            at
+        }
+
+        unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
+            // SAFETY: the place and layout are those of an allocation of ours.
+            unsafe { System.dealloc(at, layout) };
+            add(-(layout.size() as isize));
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: the layout is passed on as it is given.
+            let at = unsafe { System.alloc_zeroed(layout) };
+            if !at.is_null() {
+                add(layout.size() as isize);
+            }
+            at
+        }
+
+        unsafe fn realloc(&self, at: *mut u8, layout: Layout, new: usize) -> *mut u8 {
+            // SAFETY: the place comes from an allocation of ours with this layout.
+            let moved = unsafe { System.realloc(at, layout, new) };
+            if !moved.is_null() {
+                add(new as isize - layout.size() as isize);
+            }
+            moved
+        }
+    }
+
+    fn add(bytes: isize) {
+        // Nothing is counted while a thread ends.
+        let _ = HELD.try_with(|held| held.set(held.get() + bytes));
+    }
+
+    /// Bytes this thread holds now.
+    pub fn held() -> isize {
+        HELD.try_with(Cell::get).unwrap_or(0)
+    }
 }
+
+#[global_allocator]
+static ALLOCATOR: counted::Allocator = counted::Allocator;
 
 /// An hour at 60 frames a second. The tables that make a recording ready the
 /// moment it stops must lie on disk: in memory they would grow with its length.
@@ -474,10 +525,10 @@ fn a_long_recording_keeps_its_tables_off_the_memory() {
     };
     // The first pictures fill what is kept once; after them it must stay the same.
     push(&mut clip, 0, 120);
-    let before = memory_bytes();
+    let before = counted::held();
     let pictures = 60 * 60 * 60;
     push(&mut clip, 120, pictures);
-    let growth = memory_bytes().saturating_sub(before);
+    let growth = (counted::held() - before).max(0);
     println!("{} pictures: memory grew by {growth} bytes", pictures - 120);
     assert!(growth < 4 << 20, "memory grew by {growth} bytes in one hour");
     assert_eq!(clip.finish().expect("it is still ready").tracks, 1);
