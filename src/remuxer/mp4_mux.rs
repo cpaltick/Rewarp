@@ -19,7 +19,7 @@ use crate::ring_buffer::{EncodedPacket, PacketTrack, StreamFormat};
 
 pub(super) const VIDEO_TIMESCALE: u32 = 90_000;
 pub(super) const SHORTEST_SPAN: i64 = 100_000;
-const SHORTEST_LAST_FRAME: i64 = 50_000;
+pub(super) const SHORTEST_LAST_FRAME: i64 = 50_000;
 pub(super) const SHORTEST_SOUND: i64 = 480;
 
 /// The frame rate is not written: the packets carry their own times.
@@ -149,22 +149,35 @@ fn write_video(
 /// Each frame lasts until the next one. Ends are rounded as times from the start, not as
 /// lengths, so the error never grows beyond a tick.
 pub(super) fn frame_durations(frames: &[&EncodedPacket], start: i64) -> Vec<u32> {
-    let next_starts = frames.iter().skip(1).map(|p| p.pts_100ns);
-    let end = frames
+    let last = frames
         .last()
         .map(|p| p.pts_100ns.saturating_add(p.duration_100ns.max(SHORTEST_LAST_FRAME)));
-    let mut used = 0u64;
-    next_starts
-        .chain(end)
-        .map(|end| {
-            let span = u128::from(end.saturating_sub(start).max(0) as u64);
-            let end_ticks = (span * u128::from(VIDEO_TIMESCALE) + 5_000_000) / 10_000_000;
-            let left = u64::try_from(end_ticks).unwrap_or(u64::MAX).saturating_sub(used);
-            let ticks = u32::try_from(left).unwrap_or(u32::MAX).max(1);
-            used += u64::from(ticks);
-            ticks
-        })
-        .collect()
+    let mut ticks = FrameTicks::new(start);
+    let ends = frames.iter().skip(1).map(|p| p.pts_100ns).chain(last);
+    ends.map(|end| ticks.until(end)).collect()
+}
+
+/// The lengths of frames that start at `start`, one after the other. The slow way and
+/// the live way use this, so both give the same ticks.
+pub(super) struct FrameTicks {
+    start: i64,
+    used: u64,
+}
+
+impl FrameTicks {
+    pub(super) fn new(start: i64) -> Self {
+        Self { start, used: 0 }
+    }
+
+    /// How long a frame lasts that ends at `end_100ns`.
+    pub(super) fn until(&mut self, end_100ns: i64) -> u32 {
+        let span = u128::from(end_100ns.saturating_sub(self.start).max(0) as u64);
+        let end_ticks = (span * u128::from(VIDEO_TIMESCALE) + 5_000_000) / 10_000_000;
+        let left = u64::try_from(end_ticks).unwrap_or(u64::MAX).saturating_sub(self.used);
+        let ticks = u32::try_from(left).unwrap_or(u32::MAX).max(1);
+        self.used += u64::from(ticks);
+        ticks
+    }
 }
 
 /// A finished track, ready for the file's tables.
