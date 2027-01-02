@@ -446,6 +446,43 @@ fn sound_that_begins_after_hours_loses_nothing() {
     assert!(tracks.iter().all(|t| (length(t) - (hours as f64 + 6.0)).abs() < 0.1));
 }
 
+/// Private memory of this program, in bytes.
+fn memory_bytes() -> u64 {
+    use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut counters = PROCESS_MEMORY_COUNTERS::default();
+    let size = std::mem::size_of_val(&counters) as u32;
+    // SAFETY: fills the struct whose size it is given.
+    let _ = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
+    counters.PagefileUsage as u64
+}
+
+/// An hour at 60 frames a second. The tables that make a recording ready the
+/// moment it stops must lie on disk: in memory they would grow with its length.
+#[test]
+fn a_long_recording_keeps_its_tables_off_the_memory() {
+    let details = details(VideoCodec::H264, false);
+    let mut clip = live::LiveClip::new(details.format(), None).unwrap();
+    let step = SEC / 60;
+    let push = |clip: &mut live::LiveClip, from: usize, to: usize| {
+        for n in from..to {
+            let key = n % 60 == 0;
+            let picture = packet(PacketTrack::Video, 7 * SEC + n as i64 * step, step, key, frame_data(VideoCodec::H264, key, n));
+            let stored = to_lengths(&picture.data.read().unwrap());
+            clip.picture(&picture, &stored, 100 + n as u64 * stored.len() as u64).unwrap();
+        }
+    };
+    // The first pictures fill what is kept once; after them it must stay the same.
+    push(&mut clip, 0, 120);
+    let before = memory_bytes();
+    let pictures = 60 * 60 * 60;
+    push(&mut clip, 120, pictures);
+    let growth = memory_bytes().saturating_sub(before);
+    println!("{} pictures: memory grew by {growth} bytes", pictures - 120);
+    assert!(growth < 4 << 20, "memory grew by {growth} bytes in one hour");
+    assert_eq!(clip.finish().expect("it is still ready").tracks, 1);
+}
+
 #[test]
 fn other_sound_that_is_only_heard_after_the_end_makes_no_track() {
     let dir = TestDir::new("live-other");
