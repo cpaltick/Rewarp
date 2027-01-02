@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 
 use super::mp4_parse::{be32, boxes, Matrix};
+use super::sample_log::SampleLog;
 use super::video_nals::{unescape, ParamSets};
 use super::MuxedSample;
 use crate::config::VideoCodec;
@@ -49,10 +50,14 @@ pub(super) enum Kind<'a> {
 
 impl Track<'_> {
     fn millis(&self) -> u32 {
-        let ms = u128::from(self.ticks) * u128::from(MOVIE_TIMESCALE)
-            / u128::from(self.timescale.max(1));
-        u32::try_from(ms).unwrap_or(u32::MAX)
+        millis(self.timescale, self.ticks)
     }
+}
+
+/// How many milliseconds `ticks` of a track with this timescale last.
+fn millis(timescale: u32, ticks: u64) -> u32 {
+    let ms = u128::from(ticks) * u128::from(MOVIE_TIMESCALE) / u128::from(timescale.max(1));
+    u32::try_from(ms).unwrap_or(u32::MAX)
 }
 
 pub(super) fn write_box<W: Write>(w: &mut W, tag: [u8; 4], payload: &[u8]) -> io::Result<()> {
@@ -151,12 +156,12 @@ fn movie_header(duration_ms: u32, next_track: u32) -> Vec<u8> {
 }
 
 fn build_trak(id: u32, track: &Track<'_>) -> Vec<u8> {
-    box_bytes(*b"trak", &[track_header(id, track), build_mdia(track)].concat())
+    box_bytes(*b"trak", &[track_header(id, track.kind, track.millis()), build_mdia(track)].concat())
 }
 
-fn track_header(id: u32, track: &Track<'_>) -> Vec<u8> {
+fn track_header(id: u32, kind: Kind<'_>, millis: u32) -> Vec<u8> {
     let mut b = [0u8; 84];
-    let (on, group) = match track.kind {
+    let (on, group) = match kind {
         Kind::Video { width, height, .. } => {
             put32(&mut b, 76, width << 16);
             put32(&mut b, 80, height << 16);
@@ -171,45 +176,58 @@ fn track_header(id: u32, track: &Track<'_>) -> Vec<u8> {
     put32(&mut b, 0, if on { 3 } else { 2 });
     put16(&mut b, GROUP_AT, group);
     put32(&mut b, 12, id);
-    put32(&mut b, 20, track.millis().max(1));
-    match track.kind {
+    put32(&mut b, 20, millis.max(1));
+    match kind {
         Kind::Video { turned: Some(matrix), .. } => b[40..76].copy_from_slice(&matrix),
         _ => put_unity_matrix(&mut b, 40),
     }
     box_bytes(*b"tkhd", &b)
 }
 
-fn build_mdia(track: &Track<'_>) -> Vec<u8> {
+fn mdhd_box(timescale: u32, ticks: u64) -> Vec<u8> {
     let mut mdhd = [0u8; 24];
-    put32(&mut mdhd, 12, track.timescale);
-    put32(&mut mdhd, 16, u32::try_from(track.ticks).unwrap_or(u32::MAX));
+    put32(&mut mdhd, 12, timescale);
+    put32(&mut mdhd, 16, u32::try_from(ticks).unwrap_or(u32::MAX));
     put16(&mut mdhd, 20, 0x55C4); // "und"
+    box_bytes(*b"mdhd", &mdhd)
+}
 
-    let (handler, name) = match track.kind {
+fn hdlr_box(kind: Kind<'_>) -> Vec<u8> {
+    let (handler, name) = match kind {
         Kind::Video { .. } => (b"vide", VIDEO_HANDLER),
         Kind::Sound { name, .. } => (b"soun", name),
     };
     let hdlr = [&[0; 8], handler.as_slice(), &[0; 12], name.as_bytes(), &[0]].concat();
+    box_bytes(*b"hdlr", &hdlr)
+}
 
+fn build_mdia(track: &Track<'_>) -> Vec<u8> {
     let parts = [
-        box_bytes(*b"mdhd", &mdhd),
-        box_bytes(*b"hdlr", &hdlr),
+        mdhd_box(track.timescale, track.ticks),
+        hdlr_box(track.kind),
         box_bytes(*b"minf", &build_minf(track)),
     ];
     box_bytes(*b"mdia", &parts.concat())
 }
 
-fn build_minf(track: &Track<'_>) -> Vec<u8> {
-    let media = match track.kind {
+fn media_header(kind: Kind<'_>) -> Vec<u8> {
+    match kind {
         Kind::Video { .. } => box_bytes(*b"vmhd", &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
         Kind::Sound { .. } => box_bytes(*b"smhd", &[0; 8]),
-    };
+    }
+}
+
+fn dinf_box() -> Vec<u8> {
     // One reference with flag 1: the media data is in this very file.
     let url = box_bytes(*b"url ", &[0, 0, 0, 1]);
     let dref = box_bytes(*b"dref", &[&[0, 0, 0, 0, 0, 0, 0, 1], url.as_slice()].concat());
+    box_bytes(*b"dinf", &dref)
+}
+
+fn build_minf(track: &Track<'_>) -> Vec<u8> {
     let is_video = matches!(track.kind, Kind::Video { .. });
     let stbl = build_stbl(track.stsd, track.samples, is_video);
-    [media, box_bytes(*b"dinf", &dref), box_bytes(*b"stbl", &stbl)].concat()
+    [media_header(track.kind), dinf_box(), box_bytes(*b"stbl", &stbl)].concat()
 }
 
 fn build_stbl(stsd: &[u8], samples: &[MuxedSample], is_video: bool) -> Vec<u8> {
@@ -305,6 +323,257 @@ fn chunk_table(samples: &[MuxedSample]) -> Vec<u8> {
     b.extend((samples.len() as u32).to_be_bytes());
     b.extend(samples.iter().flat_map(|s| s.offset.to_be_bytes()));
     box_bytes(*b"co64", &b)
+}
+
+// ---- moov from tables on disk ----
+
+/// A track whose samples lie in a [`SampleLog`] on disk.
+pub(super) struct LiveTrack<'a> {
+    pub kind: Kind<'a>,
+    pub timescale: u32,
+    pub ticks: u64,
+    pub stsd: &'a [u8],
+    pub samples: &'a SampleLog,
+}
+
+/// Room to gather table entries before they go to the file.
+const TABLE_BUFFER: usize = 32 << 10;
+
+/// What the tables of one track are made of, known before the box sizes.
+struct TablePlan {
+    runs: u32,
+    stss: bool,
+    stco: bool,
+}
+
+impl TablePlan {
+    fn of(track: &LiveTrack<'_>) -> io::Result<Self> {
+        let (mut runs, mut last) = (0u32, None);
+        track.samples.for_each(|s| {
+            if last != Some(s.duration_ticks) {
+                last = Some(s.duration_ticks);
+                runs = runs.saturating_add(1);
+            }
+            Ok(())
+        })?;
+        let is_video = matches!(track.kind, Kind::Video { .. });
+        let plan = Self { runs, stss: is_video && track.samples.syncs() > 0, stco: track.samples.fits_stco() };
+        Ok(plan)
+    }
+
+    /// Bytes of everything in `stbl`, without its header.
+    fn stbl_payload(&self, stsd: usize, samples: &SampleLog) -> u64 {
+        let len = samples.len() as u64;
+        let stts = 16 + 8 * u64::from(self.runs);
+        let stss = if self.stss { 16 + 4 * samples.syncs() as u64 } else { 0 };
+        let stsc = 28;
+        let stsz = 20 + 4 * len;
+        let chunks = if self.stco { 16 + 4 * len } else { 16 + 8 * len };
+        stsd as u64 + stts + stss + stsc + stsz + chunks
+    }
+}
+
+/// The small boxes of one track, which are the same for every recording.
+struct Small {
+    tkhd: Vec<u8>,
+    mdhd: Vec<u8>,
+    hdlr: Vec<u8>,
+    media: Vec<u8>,
+    dinf: Vec<u8>,
+}
+
+/// Contents of the boxes around `stbl` of one track, its header not counted.
+struct Sizes {
+    trak: u64,
+    mdia: u64,
+    minf: u64,
+    stbl: u64,
+}
+
+fn table_sizes(track: &LiveTrack<'_>, plan: &TablePlan, parts: &Small) -> Sizes {
+    let stbl = plan.stbl_payload(track.stsd.len(), track.samples);
+    let minf = parts.media.len() as u64 + parts.dinf.len() as u64 + 8 + stbl;
+    let mdia = parts.mdhd.len() as u64 + parts.hdlr.len() as u64 + 8 + minf;
+    let trak = parts.tkhd.len() as u64 + 8 + mdia;
+    Sizes { trak, mdia, minf, stbl }
+}
+
+fn too_big() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "box over 4 GB")
+}
+
+/// A box that does not match its samples would make a file that cannot be read.
+fn bad_tables() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "the tables do not match the samples")
+}
+
+/// Starts a box whose contents are written piece by piece.
+fn begin_box<W: Write>(w: &mut W, tag: &[u8; 4], payload: u64) -> io::Result<()> {
+    let size = u32::try_from(payload.checked_add(8).ok_or_else(too_big)?).map_err(|_| too_big())?;
+    w.write_all(&size.to_be_bytes())?;
+    w.write_all(tag)
+}
+
+/// Writes `moov` for live tracks and gives its length. Same bytes as
+/// [`build_moov`] makes from the same samples; only the tables come from disk.
+pub(super) fn write_moov<W: Write>(w: &mut W, tracks: &[LiveTrack<'_>]) -> io::Result<u64> {
+    let duration = tracks.first().map_or(0, |t| millis(t.timescale, t.ticks));
+    let mvhd = movie_header(duration, tracks.len() as u32 + 1);
+    let mut plans = Vec::with_capacity(tracks.len());
+    let mut small = Vec::with_capacity(tracks.len());
+    let mut payload = mvhd.len() as u64;
+    for (id, track) in (1..).zip(tracks) {
+        let plan = TablePlan::of(track)?;
+        let parts = Small {
+            tkhd: track_header(id, track.kind, millis(track.timescale, track.ticks)),
+            mdhd: mdhd_box(track.timescale, track.ticks),
+            hdlr: hdlr_box(track.kind),
+            media: media_header(track.kind),
+            dinf: dinf_box(),
+        };
+        payload += 8 + table_sizes(track, &plan, &parts).trak;
+        plans.push(plan);
+        small.push(parts);
+    }
+    let total = payload.checked_add(8).ok_or_else(too_big)?;
+    begin_box(w, b"moov", payload)?;
+    w.write_all(&mvhd)?;
+    for (track, (plan, parts)) in tracks.iter().zip(plans.iter().zip(&small)) {
+        let sizes = table_sizes(track, plan, parts);
+        begin_box(w, b"trak", sizes.trak)?;
+        w.write_all(&parts.tkhd)?;
+        begin_box(w, b"mdia", sizes.mdia)?;
+        w.write_all(&parts.mdhd)?;
+        w.write_all(&parts.hdlr)?;
+        begin_box(w, b"minf", sizes.minf)?;
+        w.write_all(&parts.media)?;
+        w.write_all(&parts.dinf)?;
+        begin_box(w, b"stbl", sizes.stbl)?;
+        w.write_all(track.stsd)?;
+        write_stts(w, track.samples, plan.runs)?;
+        if plan.stss {
+            write_stss(w, track.samples)?;
+        }
+        w.write_all(&value_table(*b"stsc", &[1], [1, 1, 1].into_iter()))?;
+        write_stsz(w, track.samples)?;
+        write_chunks(w, track.samples, plan.stco)?;
+    }
+    Ok(total)
+}
+
+/// A table of (how many in a row, value), gathered piece by piece.
+fn write_stts<W: Write>(w: &mut W, samples: &SampleLog, runs: u32) -> io::Result<()> {
+    begin_box(w, b"stts", 8 + 8 * u64::from(runs))?;
+    w.write_all(&[0, 0, 0, 0])?;
+    w.write_all(&runs.to_be_bytes())?;
+    let (mut buf, mut run, mut written) = (Vec::with_capacity(TABLE_BUFFER), None::<(u32, u32)>, 0u32);
+    samples.for_each(|s| {
+        let same = matches!(run, Some((_, value)) if value == s.duration_ticks);
+        if same {
+            if let Some((count, _)) = &mut run {
+                *count += 1;
+            }
+        } else if let Some((count, value)) = run.replace((1, s.duration_ticks)) {
+            buf.extend_from_slice(&count.to_be_bytes());
+            buf.extend_from_slice(&value.to_be_bytes());
+            written += 1;
+            if buf.len() >= TABLE_BUFFER {
+                w.write_all(&buf)?;
+                buf.clear();
+            }
+        }
+        Ok(())
+    })?;
+    if let Some((count, value)) = run {
+        buf.extend_from_slice(&count.to_be_bytes());
+        buf.extend_from_slice(&value.to_be_bytes());
+        written += 1;
+    }
+    if written != runs {
+        return Err(bad_tables());
+    }
+    w.write_all(&buf)
+}
+
+/// The numbers of the samples a player can start at, from 1.
+fn write_stss<W: Write>(w: &mut W, samples: &SampleLog) -> io::Result<()> {
+    let syncs = samples.syncs();
+    begin_box(w, b"stss", 8 + 4 * syncs as u64)?;
+    w.write_all(&[0, 0, 0, 0])?;
+    w.write_all(&(syncs as u32).to_be_bytes())?;
+    let (mut buf, mut number, mut written) = (Vec::with_capacity(TABLE_BUFFER), 0u32, 0usize);
+    samples.for_each(|s| {
+        number += 1;
+        if s.is_sync {
+            buf.extend_from_slice(&number.to_be_bytes());
+            written += 1;
+            if buf.len() >= TABLE_BUFFER {
+                w.write_all(&buf)?;
+                buf.clear();
+            }
+        }
+        Ok(())
+    })?;
+    if written != syncs {
+        return Err(bad_tables());
+    }
+    w.write_all(&buf)
+}
+
+/// Sizes of the samples. 0 in front: they are not all the same.
+fn write_stsz<W: Write>(w: &mut W, samples: &SampleLog) -> io::Result<()> {
+    let len = samples.len() as u32;
+    begin_box(w, b"stsz", 12 + 4 * u64::from(len))?;
+    w.write_all(&[0, 0, 0, 0])?;
+    w.write_all(&0u32.to_be_bytes())?;
+    w.write_all(&len.to_be_bytes())?;
+    let (mut buf, mut written) = (Vec::with_capacity(TABLE_BUFFER), 0u32);
+    samples.for_each(|s| {
+        buf.extend_from_slice(&s.size.to_be_bytes());
+        written += 1;
+        if buf.len() >= TABLE_BUFFER {
+            w.write_all(&buf)?;
+            buf.clear();
+        }
+        Ok(())
+    })?;
+    if written != len {
+        return Err(bad_tables());
+    }
+    w.write_all(&buf)
+}
+
+/// Where every sample lies: 32-bit places while they fit, else 64-bit ones.
+fn write_chunks<W: Write>(w: &mut W, samples: &SampleLog, short: bool) -> io::Result<()> {
+    let len = samples.len() as u32;
+    if short {
+        begin_box(w, b"stco", 8 + 4 * u64::from(len))?;
+    } else {
+        begin_box(w, b"co64", 8 + 8 * u64::from(len))?;
+    }
+    w.write_all(&[0, 0, 0, 0])?;
+    w.write_all(&len.to_be_bytes())?;
+    let (mut buf, mut written, mut fail) = (Vec::with_capacity(TABLE_BUFFER), 0u32, false);
+    samples.for_each(|s| {
+        if short {
+            match u32::try_from(s.offset) {
+                Ok(place) => buf.extend_from_slice(&place.to_be_bytes()),
+                Err(_) => fail = true,
+            }
+        } else {
+            buf.extend_from_slice(&s.offset.to_be_bytes());
+        }
+        written += 1;
+        if buf.len() >= TABLE_BUFFER {
+            w.write_all(&buf)?;
+            buf.clear();
+        }
+        Ok(())
+    })?;
+    if written != len || fail {
+        return Err(bad_tables());
+    }
+    w.write_all(&buf)
 }
 
 // ---- sample descriptions ----
@@ -530,6 +799,68 @@ mod unit {
         assert_eq!(numbers(&aac, b"stsz"), [0, 3, 4096, 4096, 800]);
         let gap = [packet(100, 1024, 4096), packet(4196, 1500, 4096)];
         assert_eq!(numbers(&build_stbl(&build_pcm_sowt_stsd(), &gap, false), b"stsz"), [0, 2, 4096, 4096]);
+    }
+
+    #[test]
+    fn tables_from_the_disk_are_the_tables_of_the_slow_way() {
+        use super::super::sample_log::SampleLog;
+        let make = |offset: u64, size: u32, duration_ticks: u32, is_sync: bool| MuxedSample {
+            offset,
+            size,
+            duration_ticks,
+            cts_offset: 0,
+            is_sync,
+        };
+        let durations = [3000u32, 3000, 3000, 3001, 1, 3000, 3000];
+        let sizes = [10u32, 200, 30, 4000, 5, 60, 70];
+        let synced = [true, false, false, true, false, true, false];
+        // A plain one, one beyond 4 GB, and one without a key frame or sound to speak of.
+        for (case, big) in [(0, false), (1, true), (2, false)] {
+            let (mut video, mut sound) = (SampleLog::new().unwrap(), SampleLog::new().unwrap());
+            let (mut video_samples, mut sound_samples) = (Vec::new(), Vec::new());
+            for (i, ((&duration, &size), &sync)) in durations.iter().zip(&sizes).zip(&synced).enumerate() {
+                let sync = sync && case != 2;
+                let offset = if big && i == 4 { (1u64 << 32) + 7 } else { 100 + i as u64 * 1000 };
+                video.push(offset, size, duration, sync).unwrap();
+                video_samples.push(make(offset, size, duration, sync));
+            }
+            let audio_len = if case == 2 { 1 } else { 5 };
+            for i in 0..audio_len {
+                let offset = if big { (1u64 << 33) + i * 300 } else { 500 + i as u64 * 300 };
+                sound.push(offset, 300, 1024, true).unwrap();
+                sound_samples.push(make(offset, 300, 1024, true));
+            }
+            video.flush().unwrap();
+            sound.flush().unwrap();
+            let video_stsd = build_video_stsd(VideoCodec::H264, 640, 360, &ParamSets::default());
+            let sound_stsd = build_aac_stsd(&[]);
+            let video_ticks: u64 = video_samples.iter().map(|s| u64::from(s.duration_ticks)).sum();
+            let sound_ticks: u64 = sound_samples.iter().map(|s| u64::from(s.duration_ticks)).sum();
+            let kinds = [
+                Kind::Video { width: 640, height: 360, turned: None },
+                Kind::Sound { name: "Rewarp Mix", on: true },
+            ];
+            let slow = [
+                Track { kind: kinds[0], timescale: 90_000, ticks: video_ticks, stsd: &video_stsd, samples: &video_samples },
+                Track { kind: kinds[1], timescale: SOUND_RATE, ticks: sound_ticks, stsd: &sound_stsd, samples: &sound_samples },
+            ];
+            let live = [
+                LiveTrack { kind: kinds[0], timescale: 90_000, ticks: video_ticks, stsd: &video_stsd, samples: &video },
+                LiveTrack { kind: kinds[1], timescale: SOUND_RATE, ticks: sound_ticks, stsd: &sound_stsd, samples: &sound },
+            ];
+            let expected = box_bytes(*b"moov", &build_moov(&slow, false));
+            let mut fast = Vec::new();
+            let written = write_moov(&mut fast, &live).unwrap();
+            assert_eq!(written as usize, fast.len());
+            if fast != expected {
+                let at = fast.iter().zip(&expected).position(|(a, b)| a != b);
+                panic!("case {case}: differs at {at:?}, lengths {} and {}", fast.len(), expected.len());
+            }
+            let has = |tag: &[u8; 4]| fast.windows(4).any(|w| w == tag.as_slice());
+            assert_eq!(has(b"co64"), big, "case {case}");
+            assert_eq!(has(b"stco"), !big, "case {case}");
+            assert_eq!(has(b"stss"), case != 2, "case {case}");
+        }
     }
 
     #[test]
