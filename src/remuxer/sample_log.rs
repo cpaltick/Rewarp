@@ -105,7 +105,7 @@ impl SampleLog {
                     size: at(8, 4) as u32,
                     duration_ticks: at(12, 4) as u32,
                     cts_offset: 0,
-                    is_sync: at(16, 4) & FLAG_SYNC != 0,
+                    is_sync: at(16, 4) & u64::from(FLAG_SYNC) != 0,
                 };
                 f(&sample)?;
                 seen += 1;
