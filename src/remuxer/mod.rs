@@ -29,6 +29,7 @@ pub(crate) mod mp4_stream;
 mod pcm;
 mod pieces;
 mod remade_sound;
+mod sample_log;
 mod sound;
 mod sound_group;
 #[cfg(test)]
